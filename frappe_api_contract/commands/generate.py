@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 import click
 import frappe
@@ -113,12 +114,24 @@ def _build_request(
 		app=app_paths.name,
 		api_folder=api,
 		openapi_file=resolve_openapi_file(resolve_output_folder(output_folder, app_paths)),
-		site_spec_file=resolve_site_spec_file(app_paths.name),
+		site_spec_file=_site_spec_file(app_paths, console),
 		frontend=frontend,
 		typescript_file=resolve_frontend_output(frontend, frontend_output) if frontend else None,
 		check=check,
 		console=console,
 	)
+
+
+def _site_spec_file(app: AppPaths, console: Console) -> Path | None:
+	"""Where /swagger will read the contract; publishing is skipped when this cannot be resolved."""
+	try:
+		return resolve_site_spec_file(app.name)
+	except Exception as exc:
+		console.warn(
+			f"Cannot locate the site folder ({type(exc).__name__}: {exc}); "
+			"the contract will not be published for /swagger."
+		)
+		return None
 
 
 def default_api_folder(app: AppPaths) -> str | None:

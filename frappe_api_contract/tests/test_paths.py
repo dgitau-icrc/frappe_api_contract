@@ -21,6 +21,7 @@ class AppResolutionTest(unittest.TestCase):
 		self.package = self.root / "demo_app"
 		self.package.mkdir(parents=True)
 		patches = [
+			mock.patch.object(frappe, "get_installed_apps", return_value=["frappe", "demo_app"]),
 			mock.patch.object(frappe, "get_all_apps", return_value=["frappe", "demo_app"]),
 			mock.patch.object(frappe, "get_app_path", return_value=str(self.package)),
 			mock.patch.object(frappe.utils, "get_bench_path", return_value=str(Path(self._temporary.name))),

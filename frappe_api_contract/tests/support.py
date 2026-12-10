@@ -156,7 +156,17 @@ def install_frappe_stub() -> bool:
 	utils.get_bench_path = lambda: str(Path.cwd())
 	module.utils = utils
 	utils.bench_helper = types.ModuleType("frappe.utils.bench_helper")
-	utils.bench_helper.CliCtxObj = object
+
+	class CliCtxObj:
+		"""Mirror of frappe.utils.bench_helper.CliCtxObj."""
+
+		def __init__(self, sites, force, profile, verbose):
+			self.sites = list(sites)
+			self.force = force
+			self.profile = profile
+			self.verbose = verbose
+
+	utils.bench_helper.CliCtxObj = CliCtxObj
 
 	exceptions = types.ModuleType("frappe.exceptions")
 	exceptions.SiteNotSpecifiedError = type("SiteNotSpecifiedError", (Exception,), {})
@@ -173,6 +183,9 @@ def install_frappe_stub() -> bool:
 
 			@functools.wraps(function)
 			def wrapper(ctx, *args, **kwargs):
+				if ctx.obj.profile:
+					# the real wrapper supports profiling around the call
+					pass
 				return function(ctx.obj, *args, **kwargs)
 
 			return click.pass_context(wrapper)

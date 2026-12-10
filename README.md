@@ -208,7 +208,8 @@ and is not added to the sitemap. When nothing has been published yet it shows th
 name, the folder it reads and the exact command to run.
 
 `--check` never publishes: it only compares the repository artifacts, so CI stays
-read-only.
+read-only. If the site folder cannot be resolved, the command prints a warning and writes
+the specification only.
 
 Swagger UI itself is bundled by the app:
 

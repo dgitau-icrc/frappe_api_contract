@@ -17,6 +17,7 @@ install_frappe_stub()
 
 try:
 	from click.testing import CliRunner
+	from frappe.utils.bench_helper import CliCtxObj
 
 	from frappe_api_contract.commands import commands
 	from frappe_api_contract.commands.generate import (
@@ -39,12 +40,6 @@ def ping() -> str:
 '''
 
 
-class FakeContext:
-	def __init__(self, sites: tuple[str, ...] = ("test_site",)):
-		self.sites = list(sites)
-		self.verbose = False
-
-
 @unittest.skipIf(CliRunner is None, "click is not installed")
 class CommandTest(unittest.TestCase):
 	def setUp(self) -> None:
@@ -54,13 +49,21 @@ class CommandTest(unittest.TestCase):
 		self.package = self._package.__enter__()
 		app = self.package.app
 		patches = [
+			mock.patch("frappe.get_installed_apps", return_value=["frappe", app]),
 			mock.patch("frappe.get_all_apps", return_value=["frappe", app]),
 			mock.patch("frappe.get_app_path", return_value=str(self.package.package)),
+			mock.patch("frappe.get_site_path", side_effect=self.site_path),
+			mock.patch("frappe.init", return_value=None),
+			mock.patch("frappe.connect", return_value=None),
+			mock.patch("frappe.destroy", return_value=None),
 		]
 		for patch in patches:
 			patch.start()
 			self.addCleanup(patch.stop)
 		self.runner = CliRunner()
+
+	def site_path(self, *joins: str) -> str:
+		return str(Path(self._temporary.name) / "sites" / "test_site" / Path(*joins))
 
 	def tearDown(self) -> None:
 		self._package.__exit__(None, None, None)
@@ -73,7 +76,9 @@ class CommandTest(unittest.TestCase):
 				arguments.append(f"--{name.replace('_', '-')}")
 			elif value is not None:
 				arguments.extend([f"--{name.replace('_', '-')}", str(value)])
-		return self.runner.invoke(generate_api_contract, arguments, obj=FakeContext())
+		return self.runner.invoke(
+			generate_api_contract, arguments, obj=CliCtxObj(["test_site"], False, False, False)
+		)
 
 	def test_commands_are_registered(self) -> None:
 		self.assertEqual(
@@ -109,6 +114,22 @@ class CommandTest(unittest.TestCase):
 		result = self.invoke(app=self.package.app, api_folder=self.package.api_folder)
 
 		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertTrue((self.package.root / "openapi" / "openapi.json").is_file())
+
+	def test_publishes_the_contract_to_the_site(self) -> None:
+		result = self.invoke(app=self.package.app, api_folder=self.package.api_folder)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		published = Path(self.site_path("openapi")) / f"{self.package.app}.json"
+		self.assertTrue(published.is_file())
+		self.assertIn("Published to this site", result.output)
+
+	def test_unresolvable_site_folder_skips_publishing(self) -> None:
+		with mock.patch("frappe.get_site_path", side_effect=RuntimeError("no site")):
+			result = self.invoke(app=self.package.app, api_folder=self.package.api_folder)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("will not be published", result.output)
 		self.assertTrue((self.package.root / "openapi" / "openapi.json").is_file())
 
 	def test_frontend_defaults_to_the_app_frontend_folder(self) -> None:
