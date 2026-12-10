@@ -21,6 +21,7 @@ from frappe_api_contract.utils.paths import (
 	resolve_frontend_output,
 	resolve_openapi_file,
 	resolve_output_folder,
+	resolve_site_spec_file,
 )
 
 
@@ -112,6 +113,7 @@ def _build_request(
 		app=app_paths.name,
 		api_folder=api,
 		openapi_file=resolve_openapi_file(resolve_output_folder(output_folder, app_paths)),
+		site_spec_file=resolve_site_spec_file(app_paths.name),
 		frontend=frontend,
 		typescript_file=resolve_frontend_output(frontend, frontend_output) if frontend else None,
 		check=check,

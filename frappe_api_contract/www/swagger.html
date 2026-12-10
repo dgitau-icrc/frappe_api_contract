@@ -14,8 +14,11 @@
 		.meta { font-size: 0.78rem; opacity: 0.75; }
 		.notice { margin: 1rem 1.2rem 0; padding: 0.75rem 1rem; border-radius: 6px; background: #fff3cd; border: 1px solid #ffe08a; font-size: 0.85rem; }
 		.notice code { word-break: break-all; }
-		.empty { margin: 2rem 1.2rem; font-size: 0.9rem; line-height: 1.6; }
+		.empty { margin: 2rem 1.2rem; font-size: 0.9rem; line-height: 1.6; color: #2c3540; }
+		.empty h2 { font-size: 1rem; margin: 0 0 0.6rem; }
+		.empty pre { background: #eceff3; padding: 0.75rem 0.9rem; border-radius: 6px; overflow-x: auto; }
 		.empty code { background: #eceff3; padding: 0.15rem 0.35rem; border-radius: 3px; }
+		.empty pre code { background: none; padding: 0; }
 		#swagger-ui { background: #fff; }
 	</style>
 </head>
@@ -31,7 +34,7 @@
 				</select>
 			</label>
 			{% if selected %}
-				<span class="meta">{{ selected.title }}{% if selected.version %} v{{ selected.version }}{% endif %} · {{ selected.endpoints }} endpoint(s) · {{ selected.path }}</span>
+				<span class="meta">{{ selected.title }}{% if selected.version %} v{{ selected.version }}{% endif %} · {{ selected.endpoints }} endpoint(s) · {{ selected.path.name }} on {{ site }}</span>
 			{% endif %}
 		{% endif %}
 	</header>
@@ -42,8 +45,16 @@
 
 	{% if not specs %}
 		<div class="empty">
-			<p>No OpenAPI specification found for the applications installed on this site.</p>
-			<p>Generate one with <code>bench --site {{ frappe.local.site }} generate-api-contract --app &lt;app&gt; --api-folder &lt;package&gt;/api</code>, then reload this page.</p>
+			<h2>No API contract has been generated for {{ site }} yet.</h2>
+			<p>
+				This page shows the contracts published for <strong>{{ site }}</strong> in
+				<code>{{ folder }}</code>. Generate one from the bench:
+			</p>
+			<pre><code>bench --site {{ site }} generate-api-contract --app &lt;app&gt; --api-folder &lt;package&gt;/api</code></pre>
+			<p>
+				The command writes the specification into the application and publishes a copy to
+				<code>{{ folder }}/&lt;app&gt;.json</code>. Reload this page afterwards.
+			</p>
 		</div>
 	{% else %}
 		<div id="swagger-ui"></div>

@@ -31,15 +31,17 @@ class SwaggerPageTest(unittest.TestCase):
 	def setUp(self) -> None:
 		self._temporary = tempfile.TemporaryDirectory(prefix="fac-swagger-")
 		self.bench = Path(self._temporary.name)
-		self.package = self.bench / "apps" / "demo_app" / "demo_app"
-		self.package.mkdir(parents=True)
-		spec_file = self.package.parent / "openapi" / "openapi.json"
+		self.site = self.bench / "sites" / "demo.localhost"
+		self.site.mkdir(parents=True)
+		spec_file = self.site / "openapi" / "demo_app.json"
 		spec_file.parent.mkdir(parents=True)
 		spec_file.write_text(json.dumps(DOCUMENT), encoding="utf-8")
 
 		patches = [
 			mock.patch.object(frappe, "get_installed_apps", return_value=["demo_app"]),
-			mock.patch.object(frappe, "get_app_path", return_value=str(self.package)),
+			mock.patch.object(
+				frappe, "get_site_path", side_effect=lambda *joins: str(self.site.joinpath(*joins))
+			),
 			mock.patch.object(frappe.utils, "get_bench_path", return_value=str(self.bench)),
 		]
 		for patch in patches:
@@ -48,6 +50,7 @@ class SwaggerPageTest(unittest.TestCase):
 
 		frappe.session.user = "Administrator"
 		frappe.form_dict = {}
+		frappe.local.site = "demo.localhost"
 		self.addCleanup(setattr, frappe, "form_dict", {})
 
 	def tearDown(self) -> None:
@@ -63,7 +66,21 @@ class SwaggerPageTest(unittest.TestCase):
 		self.assertEqual(json.loads(context.document_json), DOCUMENT)
 		self.assertEqual(context.problems, [])
 		self.assertEqual(context.title, "API contracts")
+		self.assertEqual(context.site, "demo.localhost")
+		self.assertEqual(context.folder, "sites/demo.localhost/openapi")
 		self.assertEqual(context.no_cache, 1)
+
+	def test_context_is_empty_without_published_contracts(self) -> None:
+		for path in (self.site / "openapi").glob("*.json"):
+			path.unlink()
+		context = Context()
+
+		swagger.get_context(context)
+
+		self.assertEqual(context.specs, [])
+		self.assertIsNone(context.selected)
+		self.assertEqual(json.loads(context.document_json), {})
+		self.assertEqual(context.site, "demo.localhost")
 
 	def test_selected_app_comes_from_the_query_string(self) -> None:
 		frappe.form_dict = {"app": "missing_app"}

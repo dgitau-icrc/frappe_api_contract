@@ -96,6 +96,11 @@ def resolve_output_folder(value: str | None, app: AppPaths) -> Path:
 	return resolve_input_path(value, app.root) if value else app.root / DEFAULT_OPENAPI_OUTPUT
 
 
+def resolve_site_spec_file(app: str) -> Path:
+	"""Where the contract is published for this site: ``sites/<site>/openapi/<app>.json``."""
+	return Path(frappe.get_site_path("openapi")) / f"{app}.json"
+
+
 def resolve_openapi_file(output_folder: Path) -> Path:
 	return output_folder / OPENAPI_FILENAME
 

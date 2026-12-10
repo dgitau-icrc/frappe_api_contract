@@ -128,6 +128,7 @@ def install_frappe_stub() -> bool:
 	module.local = types.SimpleNamespace(sites_path=str(Path.cwd()), flags=types.SimpleNamespace())
 	module.session = types.SimpleNamespace(user="Administrator")
 	module.form_dict = {}
+	module.site_path = tempfile.mkdtemp(prefix="fac-site-")
 	module.Redirect = type("Redirect", (Exception,), {"http_status_code": 302})
 
 	def whitelist(allow_guest: bool = False, xss_safe: bool = False, methods=None):
@@ -149,6 +150,7 @@ def install_frappe_stub() -> bool:
 	module.init = lambda site=None, **kwargs: None
 	module.connect = lambda **kwargs: None
 	module.destroy = lambda: None
+	module.get_site_path = lambda *joins: str(Path(module.site_path).joinpath(*joins))
 
 	utils = types.ModuleType("frappe.utils")
 	utils.get_bench_path = lambda: str(Path.cwd())

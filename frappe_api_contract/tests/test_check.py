@@ -51,6 +51,7 @@ class CheckModeTest(unittest.TestCase):
 		self.frontend = self.root / "frontend"
 		self.frontend.mkdir()
 		self.openapi_file = self.root / "openapi" / "openapi.json"
+		self.site_spec_file = self.root / "sites" / "demo.localhost" / "openapi" / "demo_app.json"
 		self.typescript_file = self.frontend / "src" / "generated" / "api.d.ts"
 
 	def tearDown(self) -> None:
@@ -62,6 +63,7 @@ class CheckModeTest(unittest.TestCase):
 			app=self.package.app,
 			api_folder=self.package.api_folder,
 			openapi_file=self.openapi_file,
+			site_spec_file=self.site_spec_file,
 			frontend=self.frontend if frontend else None,
 			typescript_file=self.typescript_file if frontend else None,
 			check=check,
@@ -85,6 +87,23 @@ class CheckModeTest(unittest.TestCase):
 		self.generate()
 		self.assertTrue(self.openapi_file.is_file())
 		self.assertTrue(self.typescript_file.is_file())
+
+	def test_generation_publishes_a_copy_to_the_site(self) -> None:
+		output = io.StringIO()
+		with redirect_stdout(output):
+			code = run(self.request(check=False))
+
+		self.assertEqual(code, 0)
+		self.assertEqual(
+			self.site_spec_file.read_text(encoding="utf-8"), self.openapi_file.read_text(encoding="utf-8")
+		)
+		self.assertIn("Published to this site", output.getvalue())
+
+	def test_check_mode_does_not_publish_to_the_site(self) -> None:
+		code, _ = self.check()
+
+		self.assertEqual(code, 1)
+		self.assertFalse(self.site_spec_file.exists())
 
 	def test_current_artifacts_pass(self) -> None:
 		self.generate()

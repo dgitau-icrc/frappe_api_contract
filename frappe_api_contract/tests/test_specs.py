@@ -24,16 +24,15 @@ DOCUMENT = {
 class ScanSpecsTest(unittest.TestCase):
 	def setUp(self) -> None:
 		self._temporary = tempfile.TemporaryDirectory(prefix="fac-specs-")
-		self.apps = Path(self._temporary.name) / "apps"
-		self.packages = {}
-		for app in ("demo_app", "other_app"):
-			package = self.apps / app / app
-			package.mkdir(parents=True)
-			self.packages[app] = package
+		self.root = Path(self._temporary.name)
+		self.site = self.root / "sites" / "demo.localhost"
+		self.site.mkdir(parents=True)
 
 		patches = [
-			mock.patch.object(frappe, "get_installed_apps", return_value=["other_app", "demo_app"]),
-			mock.patch.object(frappe, "get_app_path", side_effect=lambda app: str(self.packages[app])),
+			mock.patch.object(frappe, "get_installed_apps", return_value=["demo_app", "other_app"]),
+			mock.patch.object(
+				frappe, "get_site_path", side_effect=lambda *joins: str(self.site.joinpath(*joins))
+			),
 		]
 		for patch in patches:
 			patch.start()
@@ -43,12 +42,16 @@ class ScanSpecsTest(unittest.TestCase):
 		self._temporary.cleanup()
 
 	def write_spec(self, app: str, text: str) -> Path:
-		path = self.packages[app].parent / "openapi" / "openapi.json"
+		path = specs.spec_path(app)
 		path.parent.mkdir(parents=True, exist_ok=True)
 		path.write_text(text, encoding="utf-8")
 		return path
 
-	def test_finds_the_committed_specification_of_each_app(self) -> None:
+	def test_specs_live_in_the_site_folder(self) -> None:
+		self.assertEqual(specs.spec_path("demo_app"), self.site / "openapi" / "demo_app.json")
+		self.assertEqual(specs.site_folder(), self.site / "openapi")
+
+	def test_finds_the_published_specification_of_each_app(self) -> None:
 		path = self.write_spec("demo_app", json.dumps(DOCUMENT))
 
 		found, problems = specs.scan_specs()
@@ -60,10 +63,21 @@ class ScanSpecsTest(unittest.TestCase):
 		self.assertEqual(found[0].endpoints, 1)
 		self.assertEqual(found[0].path, path)
 
-	def test_apps_without_a_specification_are_skipped(self) -> None:
+	def test_missing_site_folder_yields_nothing(self) -> None:
+		self.assertEqual(specs.scan_specs(), ([], []))
+
+	def test_apps_without_a_published_specification_are_skipped(self) -> None:
+		self.write_spec("demo_app", json.dumps(DOCUMENT))
+
 		found, problems = specs.scan_specs()
 
-		self.assertEqual((found, problems), ([], []))
+		self.assertEqual([spec.app for spec in found], ["demo_app"])
+		self.assertEqual(problems, [])
+
+	def test_specification_of_an_uninstalled_app_is_ignored(self) -> None:
+		self.write_spec("gone_app", json.dumps(DOCUMENT))
+
+		self.assertEqual(specs.scan_specs(), ([], []))
 
 	def test_unreadable_specification_is_reported(self) -> None:
 		path = self.write_spec("demo_app", "{not json")

@@ -1,4 +1,4 @@
-"""Serve the committed API contracts as Swagger UI on /swagger."""
+"""Serve the API contracts published for this site as Swagger UI on /swagger."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import frappe
 import frappe.utils
 
 from frappe_api_contract.exceptions import ContractError
-from frappe_api_contract.utils.specs import read_spec, scan_specs
+from frappe_api_contract.utils.specs import read_spec, scan_specs, site_folder
 
 no_cache = 1
 sitemap = 0
@@ -37,6 +37,8 @@ def get_context(context):
 	context.no_cache = 1
 	context.sitemap = 0
 	context.title = "API contracts"
+	context.site = frappe.local.site
+	context.folder = _display(site_folder())
 	context.specs = specs
 	context.selected = selected
 	context.problems = problems
@@ -63,3 +65,11 @@ def swagger_assets() -> dict:
 def bundle_dir() -> Path:
 	"""The bundled Swagger UI files, produced by `yarn build:swagger`."""
 	return Path(__file__).resolve().parents[1] / "public" / "dist" / "swagger-ui"
+
+
+def _display(path: Path) -> str:
+	"""The path relative to the bench, which keeps the message short."""
+	try:
+		return path.relative_to(Path(frappe.utils.get_bench_path()).resolve()).as_posix()
+	except ValueError:
+		return str(path)

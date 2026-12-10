@@ -35,6 +35,7 @@ class ContractRequest:
 	typescript_file: Path | None
 	check: bool
 	console: Console
+	site_spec_file: Path | None = None
 
 
 def build_specification(app: str, api_folder: Path, console: Console) -> Specification:
@@ -62,12 +63,26 @@ def run(request: ContractRequest) -> int:
 		f"Generated OpenAPI specification: {_display(request.openapi_file)} "
 		f"({len(specification.endpoints)} endpoint(s))"
 	)
+	_publish_to_site(request, specification.text)
 
 	if request.frontend and request.typescript_file:
 		generate_declarations(request.openapi_file, request.typescript_file, request.console)
 		request.console.info(f"Generated TypeScript declarations: {_display(request.typescript_file)}")
 
 	return 0
+
+
+def _publish_to_site(request: ContractRequest, text: str) -> None:
+	"""Copy the contract into the site, which is what /swagger serves."""
+	if not request.site_spec_file:
+		return
+
+	try:
+		_write(request.site_spec_file, text)
+	except OSError as exc:
+		raise ContractError(f"Cannot publish the contract to {request.site_spec_file}: {exc}") from exc
+
+	request.console.info(f"Published to this site: {_display(request.site_spec_file)}")
 
 
 def _document(app: str, api_folder: Path, endpoints: list[ApiEndpoint]) -> tuple[dict, tuple[str, ...]]:

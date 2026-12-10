@@ -185,18 +185,30 @@ bench --site dev.localhost compare-api-contract \
 
 ## Swagger at `/swagger`
 
-Every committed `<app>/openapi/openapi.json` on the site is published at `/swagger`:
+Every contract the command publishes is served at `/swagger` for that site:
 
 ```
 http://dev.localhost:8000/swagger
 http://dev.localhost:8000/swagger?app=ucm
 ```
 
-The page lists the installed applications that have a generated specification, with an
-application selector, the endpoint count and the file it read. The document is rendered
-by Swagger UI, so endpoints can be expanded and tried against the site. It requires a
-logged-in user (guests are sent to the login page), is never cached and is not added to
-the sitemap.
+Generation writes the specification into the application **and** publishes a copy to the
+site:
+
+```
+apps/ucm/openapi/openapi.json            committed, the source of truth
+sites/dev.localhost/openapi/ucm.json     published, what /swagger serves
+```
+
+`/swagger` lists only the applications whose contract was published **for the current
+site**, with an application selector, the endpoint count and the file it read. The
+document is rendered by Swagger UI, so endpoints can be expanded and tried against the
+site. It requires a logged-in user (guests are sent to the login page), is never cached
+and is not added to the sitemap. When nothing has been published yet it shows the site
+name, the folder it reads and the exact command to run.
+
+`--check` never publishes: it only compares the repository artifacts, so CI stays
+read-only.
 
 Swagger UI itself is bundled by the app:
 
@@ -253,6 +265,8 @@ published.
 - The document is validated before it is written (OpenAPI version, `info`, paths,
   parameters, request bodies, responses, unique operation ids, resolvable local `$ref`s,
   schema shapes). Generation fails instead of writing an invalid document.
+- The same document is also published to `sites/<site>/openapi/<app>.json`, which is what
+  `/swagger` serves. `--check` never writes that copy, so CI stays read-only.
 
 ## Supported annotations
 
@@ -374,8 +388,9 @@ change.
 - `openapi-typescript` comes from this app (`yarn install` in
   `apps/frappe_api_contract`). The command never installs packages globally and never
   edits another project's manifest.
-- `/swagger` publishes the default `<app>/openapi/openapi.json` of each installed app. A
-  specification written to a custom `--output-folder` is not picked up.
+- `/swagger` serves the copy published at generation time,
+  `sites/<site>/openapi/<app>.json`. Run the command once per site; a site that never ran
+  it shows the empty state with the command to use.
 
 ## Licence
 

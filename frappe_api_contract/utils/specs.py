@@ -1,4 +1,4 @@
-"""OpenAPI documents committed by the applications installed on the site."""
+"""API contracts published for this site: ``sites/<site>/openapi/<app>.json``."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 import frappe
 
 from frappe_api_contract.exceptions import ContractError
-from frappe_api_contract.utils.paths import DEFAULT_OPENAPI_OUTPUT, OPENAPI_FILENAME
+from frappe_api_contract.utils.paths import resolve_site_spec_file
 
 
 @dataclass(frozen=True)
@@ -21,20 +21,30 @@ class PublishedSpec:
 	path: Path
 
 
+def site_folder() -> Path:
+	"""The folder that holds the contracts published for this site."""
+	return Path(frappe.get_site_path("openapi"))
+
+
 def spec_path(app: str) -> Path:
-	"""The default location of an application's generated specification."""
-	return Path(frappe.get_app_path(app)).parent / DEFAULT_OPENAPI_OUTPUT / OPENAPI_FILENAME
+	return resolve_site_spec_file(app)
 
 
 def scan_specs() -> tuple[list[PublishedSpec], list[str]]:
-	"""Collect the specifications of the installed applications, and any that cannot be read."""
+	"""Collect this site's published specifications, and any that cannot be read."""
 	specs: list[PublishedSpec] = []
 	problems: list[str] = []
+	installed = set(frappe.get_installed_apps())
+	folder = site_folder()
 
-	for app in sorted(frappe.get_installed_apps()):
-		path = spec_path(app)
-		if not path.is_file():
+	if not folder.is_dir():
+		return specs, problems
+
+	for path in sorted(folder.glob("*.json")):
+		app = path.stem
+		if app not in installed:
 			continue
+
 		try:
 			document = json.loads(path.read_text(encoding="utf-8"))
 		except (OSError, ValueError) as exc:
