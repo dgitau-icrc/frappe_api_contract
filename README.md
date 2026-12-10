@@ -3,10 +3,10 @@
 Generate an OpenAPI 3 specification from the whitelisted Frappe methods you select, and
 optional TypeScript declarations for the frontend that consumes them.
 
-`frappe_api_contract` is a developer tool: it adds two bench commands and no DocTypes,
-database tables, scheduled jobs or runtime hooks. Nothing is generated during
-`bench install-app`, `migrate` or site start-up; a contract is produced only when a
-developer runs a command or a CI job does.
+`frappe_api_contract` is a developer tool: it adds two bench commands and a read-only
+`/swagger` page, with no DocTypes, database tables, scheduled jobs or runtime hooks.
+Nothing is generated during `bench install-app`, `migrate` or site start-up; a contract is
+produced only when a developer runs a command or a CI job does.
 
 ```
 Python API modules (*only* the folder you pass)
@@ -21,7 +21,7 @@ OpenAPI generator  /api/method/<dotted.path>, request/response schemas, componen
 openapi/openapi.json   <- validated, deterministic, committed
         |
         v
-openapi-typescript (the frontend project's own copy)
+openapi-typescript (installed in frappe_api_contract with yarn)
         |
         v
 frontend/src/generated/api.d.ts
@@ -37,25 +37,24 @@ the documented backend API.
 cd $PATH_TO_YOUR_BENCH
 bench get-app https://github.com/icrc/frappe_api_contract --branch develop
 bench install-app frappe_api_contract
+cd apps/frappe_api_contract && yarn install
 ```
 
-The app ships no Python dependencies of its own: it uses the Frappe framework, the
-standard library, and tools that live in the projects it documents.
+The app ships no Python dependencies of its own: it uses the Frappe framework and the
+standard library, and it owns the Node tooling it needs. Run `yarn install` once after
+`get-app` (and again after a `yarn.lock` change) so `openapi-typescript` is available.
 
-| Tool                 | Needed for                                                                     | Where it comes from                                         |
-| -------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------- |
-| Frappe framework     | everything                                                                     | the bench                                                   |
-| `openapi-typescript` | TypeScript declarations                                                        | the **frontend** project, as a dev dependency               |
-| Node.js (`node`)     | running `openapi-typescript` from `node_modules/openapi-typescript/bin/cli.js` | the frontend toolchain, or the bin script's own shebang     |
+| Tool                 | Needed for                                                                     | Where it comes from                                 |
+| -------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------- |
+| Frappe framework     | everything                                                                     | the bench                                           |
+| `openapi-typescript` | TypeScript declarations                                                        | **this app**, installed with yarn                   |
+| Node.js (`node`)     | running the bundled `openapi-typescript`                                       | the bench image / development container             |
 | `oasdiff` (>= 1.1)   | breaking-change detection                                                      | CI image, or `go install github.com/oasdiff/oasdiff@latest` |
+| Swagger UI assets    | the `/swagger` page                                                            | `yarn build:swagger` copies them into `public/dist` |
 
-`frappe_api_contract` never installs global packages and never edits a `package.json`
-or lockfile. Install the frontend dependency yourself:
-
-```bash
-cd apps/my_frontend
-pnpm add --save-dev openapi-typescript   # npm / yarn / bun work the same way
-```
+`frappe_api_contract` never installs global packages and never edits another project's
+`package.json` or lockfile: it runs its own copy of `openapi-typescript` and writes the
+result where you point it.
 
 ## Commands
 
@@ -64,19 +63,34 @@ pnpm add --save-dev openapi-typescript   # npm / yarn / bun work the same way
 | Argument            | Required | Description                                                                           |
 | ------------------- | -------- | ------------------------------------------------------------------------------------- |
 | `--app`             | yes      | Installed Frappe application to document.                                             |
-| `--api-folder`      | yes      | The only directory scanned for API modules.                                           |
-| `--frontend-folder` | no       | Frontend project that receives `api.d.ts`.                                            |
-| `--output-folder`   | no       | Where `openapi.json` is written. Default `<app>/openapi`.                             |
+| `--api-folder`      | yes      | The only directory scanned for API modules, from the app root.                        |
+| `--frontend-folder` | no       | Folder that receives `api.d.ts`, from the app root. Default `<app>/frontend`.          |
+| `--output-folder`   | no       | Where `openapi.json` is written, from the app root. Default `openapi`.                 |
 | `--frontend-output` | no       | Directory or file, relative to the frontend folder. Default `src/generated/api.d.ts`. |
 | `--check`           | no       | Compare against the committed artifacts instead of writing.                           |
 | `--verbose`         | no       | Print discovery and generation diagnostics.                                           |
 
-When `--app` or `--api-folder` is omitted in an interactive terminal, the command asks
-for it, suggesting `<app>/<app>/api` when that directory exists. In CI, where stdin is
-not a terminal, a missing option is a usage error and the command exits with status 2.
+**Paths are relative to the selected application's root** (`apps/<app>/`), not to the
+bench:
 
-Relative paths are resolved against the bench directory, so
-`apps/my_app/my_app/api` means the same thing from any working directory.
+| You pass                                         | Resolved to                                    |
+| ------------------------------------------------ | ---------------------------------------------- |
+| `--api-folder my_app/api`                        | `apps/my_app/my_app/api`                       |
+| `--frontend-folder frontend`                     | `apps/my_app/frontend`                         |
+| `--frontend-folder` (omitted)                    | `apps/my_app/frontend`, if it exists           |
+| `--frontend-folder /home/me/web`                 | `/home/me/web`, outside the app                |
+| `--output-folder doc/api`                        | `apps/my_app/doc/api`                          |
+
+An absolute path is always used as it is, so a frontend, a documentation folder or an API
+package that lives elsewhere still works. The API folder itself has to stay inside the
+app's Python package, because that is what makes the dotted import paths resolvable; a
+frontend folder can be anywhere.
+
+When `--app` or `--api-folder` is omitted in an interactive terminal, the command asks for
+it, suggesting `<package>/api` for the API folder. In CI, where stdin is not a terminal, a
+missing option is a usage error and the command exits with status 2. When no
+`<app>/frontend` exists and no `--frontend-folder` is given, only the OpenAPI document is
+generated.
 
 Exit codes: `0` success, `1` contract check failed or breaking change detected,
 `2` invalid input, discovery, generation or validation failure.
@@ -86,23 +100,23 @@ Exit codes: `0` success, `1` contract check failed or breaking change detected,
 Compares a committed baseline with a freshly generated specification using `oasdiff`,
 without touching the working tree.
 
-| Argument       | Required | Description                                                    |
-| -------------- | -------- | -------------------------------------------------------------- |
-| `--app`        | yes      | Installed Frappe application to document.                      |
-| `--api-folder` | yes      | Directory scanned for API modules.                             |
-| `--baseline`   | no       | Committed specification. Default `<app>/openapi/openapi.json`. |
-| `--fail-on`    | no       | `ERR` (default) or `WARN`.                                     |
-| `--verbose`    | no       | Print discovery and generation diagnostics.                    |
+| Argument       | Required | Description                                                     |
+| -------------- | -------- | --------------------------------------------------------------- |
+| `--app`        | yes      | Installed Frappe application to document.                       |
+| `--api-folder` | yes      | Directory scanned for API modules, from the app root.           |
+| `--baseline`   | no       | Committed specification, from the app root. Default `openapi/openapi.json`. |
+| `--fail-on`    | no       | `ERR` (default) or `WARN`.                                      |
+| `--verbose`    | no       | Print discovery and generation diagnostics.                     |
 
 ## Examples
 
-Frontend inside the backend application:
+The defaults are relative to the selected app, so most projects need only the app and the
+API folder. A `frontend/` folder inside the app is picked up automatically:
 
 ```bash
 bench --site dev.localhost generate-api-contract \
   --app ucm \
-  --api-folder apps/ucm/ucm/api \
-  --frontend-folder apps/ucm/frontend
+  --api-folder ucm/api
 ```
 
 ```
@@ -117,32 +131,34 @@ apps/ucm/
     └── openapi.json
 ```
 
-Frontend outside the backend application — a separate project, not a Frappe app:
+Frontend somewhere else — a separate project, not a Frappe app. An absolute path leaves
+the app entirely:
 
 ```bash
 bench --site dev.localhost generate-api-contract \
   --app ucm \
-  --api-folder apps/ucm/ucm/api \
-  --frontend-folder apps/ucm_frontend
+  --api-folder ucm/api \
+  --frontend-folder /home/me/work/ucm_frontend
 ```
 
-Backend documentation only:
+Backend documentation only (an app without a `frontend/` folder, or with
+`--frontend-folder` pointing nowhere it should write):
 
 ```bash
 bench --site dev.localhost generate-api-contract \
   --app ucm \
-  --api-folder apps/ucm/ucm/api
+  --api-folder ucm/api
 ```
 
-Custom output locations — `--output-folder` is absolute or bench-relative,
+Custom output locations — both are relative to the app root unless absolute;
 `--frontend-output` is always relative to the frontend folder:
 
 ```bash
 bench --site dev.localhost generate-api-contract \
   --app ucm \
-  --api-folder apps/ucm/ucm/api \
-  --frontend-folder apps/ucm_frontend \
-  --output-folder apps/ucm/docs/api \
+  --api-folder ucm/api \
+  --frontend-folder frontend \
+  --output-folder docs/api \
   --frontend-output src/types/api
 ```
 
@@ -155,8 +171,7 @@ Check whether the committed artifacts are current:
 ```bash
 bench --site dev.localhost generate-api-contract \
   --app ucm \
-  --api-folder apps/ucm/ucm/api \
-  --frontend-folder apps/ucm_frontend \
+  --api-folder ucm/api \
   --check
 ```
 
@@ -165,8 +180,38 @@ Detect breaking changes against the committed baseline:
 ```bash
 bench --site dev.localhost compare-api-contract \
   --app ucm \
-  --api-folder apps/ucm/ucm/api
+  --api-folder ucm/api
 ```
+
+## Swagger at `/swagger`
+
+Every committed `<app>/openapi/openapi.json` on the site is published at `/swagger`:
+
+```
+http://dev.localhost:8000/swagger
+http://dev.localhost:8000/swagger?app=ucm
+```
+
+The page lists the installed applications that have a generated specification, with an
+application selector, the endpoint count and the file it read. The document is rendered
+by Swagger UI, so endpoints can be expanded and tried against the site. It requires a
+logged-in user (guests are sent to the login page), is never cached and is not added to
+the sitemap.
+
+Swagger UI itself is bundled by the app:
+
+```bash
+cd apps/frappe_api_contract
+yarn install
+yarn build:swagger     # copies swagger-ui into frappe_api_contract/public/dist/swagger-ui
+```
+
+The copy lands in `public/dist`, which the app's `.gitignore` treats as build output, so it
+is a local (or image build) step rather than a commit. When the files or the
+`/assets/frappe_api_contract` symlink are missing, the page falls back to the pinned
+`swagger-ui-dist` CDN, so `/swagger` works either way. Specifications written to a custom
+`--output-folder` are not picked up; only the default `<app>/openapi/openapi.json` is
+published.
 
 ## What the generator reads
 
@@ -326,8 +371,11 @@ change.
   intended contract.
 - Validation covers structure and reference integrity, not the full OpenAPI meta-schema.
   `--check` plus `oasdiff` is the intended protection in CI.
-- `openapi-typescript` must be installed in the frontend project or its workspace root.
-  The command never installs it and never edits dependency manifests.
+- `openapi-typescript` comes from this app (`yarn install` in
+  `apps/frappe_api_contract`). The command never installs packages globally and never
+  edits another project's manifest.
+- `/swagger` publishes the default `<app>/openapi/openapi.json` of each installed app. A
+  specification written to a custom `--output-folder` is not picked up.
 
 ## Licence
 

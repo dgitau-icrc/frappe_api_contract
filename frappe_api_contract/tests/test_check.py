@@ -5,18 +5,20 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from frappe_api_contract.generator.pipeline import ContractRequest, run
 from frappe_api_contract.tests.support import (
 	ApiPackage,
 	install_fake_openapi_typescript,
 	install_frappe_stub,
-	make_frontend,
 	reset_frappe_stub,
 )
 from frappe_api_contract.utils.console import Console
 
 install_frappe_stub()
+
+TOOL_ROOT = "frappe_api_contract.generator.typescript.tool_root"
 
 SAMPLE = '''
 import frappe
@@ -41,8 +43,13 @@ class CheckModeTest(unittest.TestCase):
 		self.root = Path(self._temporary.name)
 		self._package = ApiPackage({"sample.py": SAMPLE})
 		self.package = self._package.__enter__()
-		self.frontend = make_frontend(self.root / "frontend", "pnpm-lock.yaml")
-		install_fake_openapi_typescript(self.frontend)
+		self.tools = self.root / "tools"
+		install_fake_openapi_typescript(self.tools)
+		self._tools = mock.patch(TOOL_ROOT, return_value=self.tools)
+		self._tools.start()
+		self.addCleanup(self._tools.stop)
+		self.frontend = self.root / "frontend"
+		self.frontend.mkdir()
 		self.openapi_file = self.root / "openapi" / "openapi.json"
 		self.typescript_file = self.frontend / "src" / "generated" / "api.d.ts"
 

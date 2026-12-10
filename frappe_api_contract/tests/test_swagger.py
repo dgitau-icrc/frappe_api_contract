@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import frappe
+
+from frappe_api_contract.tests.support import install_frappe_stub
+from frappe_api_contract.www import swagger
+
+install_frappe_stub()
+
+DOCUMENT = {
+	"openapi": "3.0.3",
+	"info": {"title": "demo_app API", "version": "1.2.3"},
+	"paths": {"/api/method/demo_app.api.ping": {"get": {"operationId": "ping"}}},
+}
+
+
+class Context(dict):
+	"""A frappe._dict stand-in: attribute and key access on the same values."""
+
+	__getattr__ = dict.__getitem__
+	__setattr__ = dict.__setitem__
+
+
+class SwaggerPageTest(unittest.TestCase):
+	def setUp(self) -> None:
+		self._temporary = tempfile.TemporaryDirectory(prefix="fac-swagger-")
+		self.bench = Path(self._temporary.name)
+		self.package = self.bench / "apps" / "demo_app" / "demo_app"
+		self.package.mkdir(parents=True)
+		spec_file = self.package.parent / "openapi" / "openapi.json"
+		spec_file.parent.mkdir(parents=True)
+		spec_file.write_text(json.dumps(DOCUMENT), encoding="utf-8")
+
+		patches = [
+			mock.patch.object(frappe, "get_installed_apps", return_value=["demo_app"]),
+			mock.patch.object(frappe, "get_app_path", return_value=str(self.package)),
+			mock.patch.object(frappe.utils, "get_bench_path", return_value=str(self.bench)),
+		]
+		for patch in patches:
+			patch.start()
+			self.addCleanup(patch.stop)
+
+		frappe.session.user = "Administrator"
+		frappe.form_dict = {}
+		self.addCleanup(setattr, frappe, "form_dict", {})
+
+	def tearDown(self) -> None:
+		self._temporary.cleanup()
+
+	def test_context_lists_the_apps_and_embeds_the_document(self) -> None:
+		context = Context()
+
+		swagger.get_context(context)
+
+		self.assertEqual([spec.app for spec in context.specs], ["demo_app"])
+		self.assertEqual(context.selected.app, "demo_app")
+		self.assertEqual(json.loads(context.document_json), DOCUMENT)
+		self.assertEqual(context.problems, [])
+		self.assertEqual(context.title, "API contracts")
+		self.assertEqual(context.no_cache, 1)
+
+	def test_selected_app_comes_from_the_query_string(self) -> None:
+		frappe.form_dict = {"app": "missing_app"}
+		context = Context()
+
+		swagger.get_context(context)
+
+		self.assertIsNone(context.selected)
+		self.assertEqual(json.loads(context.document_json), {})
+
+	def test_guests_are_sent_to_the_login_page(self) -> None:
+		frappe.session.user = "Guest"
+		self.addCleanup(setattr, frappe.session, "user", "Administrator")
+
+		with self.assertRaises(frappe.Redirect):
+			swagger.get_context(Context())
+
+		self.assertEqual(frappe.local.flags.redirect_location, "/login?redirect-to=/swagger")
+
+	def test_bundled_assets_are_used_when_the_app_assets_are_served(self) -> None:
+		bundle = self.bench / "bundle"
+		bundle.mkdir()
+		(bundle / "swagger-ui-bundle.js").write_text("// bundle", encoding="utf-8")
+		(bundle / "swagger-ui.css").write_text("/* css */", encoding="utf-8")
+		(self.bench / "sites" / "assets" / "frappe_api_contract").mkdir(parents=True)
+
+		with mock.patch.object(swagger, "bundle_dir", return_value=bundle):
+			assets = swagger.swagger_assets()
+
+		self.assertEqual(assets["bundle"], "/assets/frappe_api_contract/dist/swagger-ui/swagger-ui-bundle.js")
+		self.assertEqual(assets["css"], "/assets/frappe_api_contract/dist/swagger-ui/swagger-ui.css")
+
+	def test_cdn_assets_are_the_fallback(self) -> None:
+		assets = swagger.swagger_assets()
+
+		self.assertEqual(
+			assets["bundle"], "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"
+		)
+
+
+if __name__ == "__main__":
+	unittest.main()

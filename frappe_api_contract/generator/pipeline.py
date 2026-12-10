@@ -10,7 +10,7 @@ from pathlib import Path
 from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.generator.discovery import ApiEndpoint, discover_endpoints
 from frappe_api_contract.generator.openapi import build_document
-from frappe_api_contract.generator.typescript import detect_frontend, generate_declarations
+from frappe_api_contract.generator.typescript import generate_declarations
 from frappe_api_contract.generator.validation import validate_document
 from frappe_api_contract.utils.console import Console
 from frappe_api_contract.utils.paths import OPENAPI_FILENAME, bench_path
@@ -64,8 +64,7 @@ def run(request: ContractRequest) -> int:
 	)
 
 	if request.frontend and request.typescript_file:
-		project = detect_frontend(request.frontend)
-		generate_declarations(project, request.openapi_file, request.typescript_file, request.console)
+		generate_declarations(request.openapi_file, request.typescript_file, request.console)
 		request.console.info(f"Generated TypeScript declarations: {_display(request.typescript_file)}")
 
 	return 0
@@ -105,7 +104,7 @@ def _check(request: ContractRequest, specification: Specification) -> int:
 		has_errors = True
 
 	if request.frontend and request.typescript_file:
-		generated = _generate_typescript(specification, request, request.typescript_file)
+		generated = _generate_typescript(specification, request.typescript_file, console)
 		if _report(request.typescript_file, generated, "TypeScript declarations", console, verb="are"):
 			has_errors = True
 
@@ -114,13 +113,12 @@ def _check(request: ContractRequest, specification: Specification) -> int:
 	return 1 if has_errors else 0
 
 
-def _generate_typescript(specification: Specification, request: ContractRequest, target: Path) -> str:
+def _generate_typescript(specification: Specification, target: Path, console: Console) -> str:
 	with tempfile.TemporaryDirectory(prefix="frappe-api-contract-") as directory:
 		spec_file = Path(directory) / OPENAPI_FILENAME
 		spec_file.write_text(specification.text, encoding="utf-8")
 		output_file = Path(directory) / target.name
-		project = detect_frontend(request.frontend)  # type: ignore[arg-type]
-		generate_declarations(project, spec_file, output_file, request.console)
+		generate_declarations(spec_file, output_file, console)
 		return output_file.read_text(encoding="utf-8")
 
 

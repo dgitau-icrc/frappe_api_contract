@@ -125,7 +125,10 @@ def install_frappe_stub() -> bool:
 	module.guest_methods = set()
 	module.xss_safe_methods = set()
 	module.allowed_http_methods_for_whitelisted_func = {}
-	module.local = types.SimpleNamespace(sites_path=str(Path.cwd()))
+	module.local = types.SimpleNamespace(sites_path=str(Path.cwd()), flags=types.SimpleNamespace())
+	module.session = types.SimpleNamespace(user="Administrator")
+	module.form_dict = {}
+	module.Redirect = type("Redirect", (Exception,), {"http_status_code": 302})
 
 	def whitelist(allow_guest: bool = False, xss_safe: bool = False, methods=None):
 		http_methods = methods if methods else ("GET", "POST", "PUT", "DELETE")
@@ -223,14 +226,6 @@ class ApiPackage:
 			if name == self.app or name.startswith(f"{self.app}."):
 				del sys.modules[name]
 		self._temporary.cleanup()
-
-
-def make_frontend(root: Path, lockfile: str | None = None) -> Path:
-	root.mkdir(parents=True, exist_ok=True)
-	(root / "package.json").write_text('{"name": "frontend", "private": true}\n', encoding="utf-8")
-	if lockfile:
-		(root / lockfile).write_text("", encoding="utf-8")
-	return root
 
 
 def install_fake_openapi_typescript(frontend: Path) -> Path:

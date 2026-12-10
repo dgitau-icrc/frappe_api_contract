@@ -13,6 +13,7 @@ from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.generator.pipeline import ContractRequest, run
 from frappe_api_contract.utils.console import Console
 from frappe_api_contract.utils.paths import (
+	DEFAULT_FRONTEND_FOLDER,
 	AppPaths,
 	resolve_api_folder,
 	resolve_app,
@@ -31,9 +32,12 @@ class CommandError(click.ClickException):
 
 @click.command("generate-api-contract")
 @click.option("--app", help="Backend Frappe application to document.")
-@click.option("--api-folder", help="Directory scanned for whitelisted API functions.")
-@click.option("--frontend-folder", help="Frontend project that receives the TypeScript declarations.")
-@click.option("--output-folder", help="Directory for openapi.json. Defaults to <app>/openapi.")
+@click.option("--api-folder", help="Directory scanned for whitelisted API functions, from the app root.")
+@click.option(
+	"--frontend-folder",
+	help="Folder that receives the TypeScript declarations, from the app root. Defaults to <app>/frontend.",
+)
+@click.option("--output-folder", help="Directory for openapi.json, from the app root. Defaults to openapi.")
 @click.option(
 	"--frontend-output",
 	help="Output directory or file, relative to the frontend folder. Defaults to src/generated/api.d.ts.",
@@ -97,13 +101,17 @@ def _build_request(
 		),
 		app_paths,
 	)
-	frontend = resolve_frontend_folder(frontend_folder)
-	output = resolve_output_folder(output_folder, app_paths)
+	frontend = resolve_frontend_folder(frontend_folder, app_paths)
+	if frontend is None:
+		console.detail(
+			f"No frontend folder at {app_paths.root / DEFAULT_FRONTEND_FOLDER}; "
+			"generating the OpenAPI specification only."
+		)
 
 	return ContractRequest(
 		app=app_paths.name,
 		api_folder=api,
-		openapi_file=resolve_openapi_file(output),
+		openapi_file=resolve_openapi_file(resolve_output_folder(output_folder, app_paths)),
 		frontend=frontend,
 		typescript_file=resolve_frontend_output(frontend, frontend_output) if frontend else None,
 		check=check,
@@ -113,7 +121,7 @@ def _build_request(
 
 def default_api_folder(app: AppPaths) -> str | None:
 	candidate = app.package / "api"
-	return str(candidate) if candidate.is_dir() else None
+	return f"{app.package.name}/api" if candidate.is_dir() else None
 
 
 def require_option(value: str | None, label: str, option: str, default: str | None = None) -> str:

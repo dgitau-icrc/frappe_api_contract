@@ -104,12 +104,18 @@ jobs:
         env:
           TYPE: server
 
+      - name: Install contract tooling
+        working-directory: /home/runner/frappe-bench/apps/frappe_api_contract
+        run: yarn install --frozen-lockfile
+
       - name: Generate API contract
         working-directory: /home/runner/frappe-bench
         run: |
+          mkdir -p /tmp/contract-frontend
           bench --site test_site generate-api-contract \
             --app frappe_api_contract \
-            --api-folder apps/frappe_api_contract/frappe_api_contract/tests/fixtures/api \
+            --api-folder frappe_api_contract/tests/fixtures/api \
+            --frontend-folder /tmp/contract-frontend \
             --output-folder /tmp/api-contract \
             --verbose
           python - <<'PY'
@@ -121,5 +127,8 @@ jobs:
           expected = "/api/method/frappe_api_contract.tests.fixtures.api.sample.create_item"
           if expected not in spec["paths"]:
               sys.exit(f"missing endpoint {expected}")
+          declarations = pathlib.Path("/tmp/contract-frontend/src/generated/api.d.ts")
+          if not declarations.is_file():
+              sys.exit("missing TypeScript declarations")
           print(f"contract ok: {len(spec['paths'])} endpoint(s)")
           PY

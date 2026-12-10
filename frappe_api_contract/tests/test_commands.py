@@ -6,7 +6,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from frappe_api_contract.tests.support import ApiPackage, install_frappe_stub, reset_frappe_stub
+from frappe_api_contract.tests.support import (
+	ApiPackage,
+	install_fake_openapi_typescript,
+	install_frappe_stub,
+	reset_frappe_stub,
+)
 
 install_frappe_stub()
 
@@ -78,7 +83,7 @@ class CommandTest(unittest.TestCase):
 
 	def test_default_api_folder_follows_the_application(self) -> None:
 		app_paths = types.SimpleNamespace(package=self.package.package)
-		self.assertEqual(default_api_folder(app_paths), str(self.package.package / "api"))
+		self.assertEqual(default_api_folder(app_paths), f"{self.package.package.name}/api")
 
 		app_paths.package = Path(self._temporary.name) / "no_api"
 		self.assertIsNone(default_api_folder(app_paths))
@@ -102,6 +107,24 @@ class CommandTest(unittest.TestCase):
 
 	def test_generates_the_openapi_file_by_default(self) -> None:
 		result = self.invoke(app=self.package.app, api_folder=self.package.api_folder)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertTrue((self.package.root / "openapi" / "openapi.json").is_file())
+
+	def test_frontend_defaults_to_the_app_frontend_folder(self) -> None:
+		frontend = self.package.root / "frontend"
+		frontend.mkdir()
+		tools = Path(self._temporary.name) / "tools"
+		install_fake_openapi_typescript(tools)
+
+		with mock.patch("frappe_api_contract.generator.typescript.tool_root", return_value=tools):
+			result = self.invoke(app=self.package.app, api_folder=self.package.api_folder)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertTrue((frontend / "src" / "generated" / "api.d.ts").is_file())
+
+	def test_relative_api_folder_is_taken_from_the_app_root(self) -> None:
+		result = self.invoke(app=self.package.app, api_folder=f"{self.package.package.name}/api")
 
 		self.assertEqual(result.exit_code, 0, result.output)
 		self.assertTrue((self.package.root / "openapi" / "openapi.json").is_file())

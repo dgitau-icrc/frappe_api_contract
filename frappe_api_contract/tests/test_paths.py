@@ -8,7 +8,7 @@ from unittest import mock
 import frappe
 
 from frappe_api_contract.exceptions import ContractError
-from frappe_api_contract.tests.support import install_frappe_stub, make_frontend
+from frappe_api_contract.tests.support import install_frappe_stub
 from frappe_api_contract.utils import paths
 
 install_frappe_stub()
@@ -71,13 +71,15 @@ class ApiFolderTest(unittest.TestCase):
 	def tearDown(self) -> None:
 		self._temporary.cleanup()
 
-	def test_resolves_relative_path_against_the_bench(self) -> None:
-		folder = paths.resolve_api_folder("apps/demo_app/demo_app/api", self.app)
-		self.assertEqual(folder, self.api_folder.resolve())
+	def test_resolves_relative_path_against_the_app_root(self) -> None:
+		self.assertEqual(paths.resolve_api_folder("demo_app/api", self.app), self.api_folder.resolve())
+
+	def test_accepts_an_absolute_path_inside_the_app(self) -> None:
+		self.assertEqual(paths.resolve_api_folder(str(self.api_folder), self.app), self.api_folder.resolve())
 
 	def test_rejects_missing_directory(self) -> None:
 		with self.assertRaises(ContractError) as raised:
-			paths.resolve_api_folder(str(self.bench / "elsewhere"), self.app)
+			paths.resolve_api_folder("elsewhere", self.app)
 		self.assertIn("does not exist", str(raised.exception))
 
 	def test_rejects_folder_without_python_modules(self) -> None:
@@ -108,48 +110,59 @@ class ApiFolderTest(unittest.TestCase):
 class FrontendPathTest(unittest.TestCase):
 	def setUp(self) -> None:
 		self._temporary = tempfile.TemporaryDirectory(prefix="fac-frontend-")
-		self.bench = Path(self._temporary.name)
-		patch = mock.patch.object(frappe.utils, "get_bench_path", return_value=str(self.bench))
-		patch.start()
-		self.addCleanup(patch.stop)
+		self.root = Path(self._temporary.name) / "apps" / "demo_app"
+		self.package = self.root / "demo_app"
+		self.package.mkdir(parents=True)
+		self.app = paths.AppPaths(name="demo_app", package=self.package.resolve(), root=self.root.resolve())
 
 	def tearDown(self) -> None:
 		self._temporary.cleanup()
 
-	def test_frontend_is_optional(self) -> None:
-		self.assertIsNone(paths.resolve_frontend_folder(None))
+	def test_frontend_defaults_to_the_app_frontend_folder(self) -> None:
+		self.assertIsNone(paths.resolve_frontend_folder(None, self.app))
 
-	def test_frontend_requires_a_package_json(self) -> None:
-		folder = self.bench / "frontend"
-		folder.mkdir()
+		frontend = self.root / "frontend"
+		frontend.mkdir()
+		self.assertEqual(paths.resolve_frontend_folder(None, self.app), frontend)
+
+	def test_frontend_relative_path_is_taken_from_the_app_root(self) -> None:
+		frontend = self.root / "frontend"
+		frontend.mkdir()
+		self.assertEqual(paths.resolve_frontend_folder("frontend", self.app), frontend.resolve())
+
+	def test_frontend_accepts_an_absolute_path_outside_the_app(self) -> None:
+		outside = Path(self._temporary.name) / "elsewhere" / "web"
+		outside.mkdir(parents=True)
+		self.assertEqual(paths.resolve_frontend_folder(str(outside), self.app), outside.resolve())
+
+	def test_missing_frontend_folder_is_rejected(self) -> None:
 		with self.assertRaises(ContractError) as raised:
-			paths.resolve_frontend_folder(str(folder))
-		self.assertIn("package.json", str(raised.exception))
-
-	def test_frontend_accepts_any_project_directory(self) -> None:
-		folder = make_frontend(self.bench / "frontend")
-		self.assertEqual(paths.resolve_frontend_folder("frontend"), folder.resolve())
+			paths.resolve_frontend_folder("frontend", self.app)
+		self.assertIn("Frontend folder does not exist", str(raised.exception))
 
 	def test_default_typescript_output(self) -> None:
-		frontend = make_frontend(self.bench / "frontend").resolve()
+		frontend = self.root / "frontend"
+		frontend.mkdir()
 		self.assertEqual(
 			paths.resolve_frontend_output(frontend, None),
-			frontend / "src" / "generated" / "api.d.ts",
+			frontend.resolve() / "src" / "generated" / "api.d.ts",
 		)
 
 	def test_custom_output_directory_and_file(self) -> None:
-		frontend = make_frontend(self.bench / "frontend").resolve()
+		frontend = self.root / "frontend"
+		frontend.mkdir()
 		self.assertEqual(
 			paths.resolve_frontend_output(frontend, "src/types/api"),
-			frontend / "src" / "types" / "api" / "api.d.ts",
+			frontend.resolve() / "src" / "types" / "api" / "api.d.ts",
 		)
 		self.assertEqual(
 			paths.resolve_frontend_output(frontend, "src/types/api.d.ts"),
-			frontend / "src" / "types" / "api.d.ts",
+			frontend.resolve() / "src" / "types" / "api.d.ts",
 		)
 
 	def test_output_cannot_escape_the_frontend_folder(self) -> None:
-		frontend = make_frontend(self.bench / "frontend").resolve()
+		frontend = self.root / "frontend"
+		frontend.mkdir()
 		with self.assertRaises(ContractError):
 			paths.resolve_frontend_output(frontend, "../outside")
 		with self.assertRaises(ContractError):

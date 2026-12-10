@@ -1,0 +1,13 @@
+{
+  "name": "frappe_api_contract",
+  "private": true,
+  "description": "Node tooling for frappe_api_contract: openapi-typescript and the bundled Swagger UI.",
+  "scripts": {
+    "build:swagger": "mkdir -p frappe_api_contract/public/dist/swagger-ui && cp node_modules/swagger-ui-dist/swagger-ui-bundle.js node_modules/swagger-ui-dist/swagger-ui.css frappe_api_contract/public/dist/swagger-ui/"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.13.0",
+    "swagger-ui-dist": "^5.36.0",
+    "typescript": "^5.9.3"
+  }
+}

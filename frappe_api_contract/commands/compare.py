@@ -31,8 +31,10 @@ from frappe_api_contract.utils.paths import (
 
 @click.command("compare-api-contract")
 @click.option("--app", help="Backend Frappe application to document.")
-@click.option("--api-folder", help="Directory scanned for whitelisted API functions.")
-@click.option("--baseline", help="Committed OpenAPI specification. Defaults to <app>/openapi/openapi.json.")
+@click.option("--api-folder", help="Directory scanned for whitelisted API functions, from the app root.")
+@click.option(
+	"--baseline", help="Committed OpenAPI specification, from the app root. Defaults to openapi/openapi.json."
+)
 @click.option(
 	"--fail-on",
 	type=click.Choice(["ERR", "WARN"]),
@@ -66,7 +68,7 @@ def compare_api_contract(
 			app_paths,
 		)
 		baseline_file = (
-			resolve_input_path(baseline)
+			resolve_input_path(baseline, app_paths.root)
 			if baseline
 			else resolve_openapi_file(resolve_output_folder(None, app_paths))
 		)
