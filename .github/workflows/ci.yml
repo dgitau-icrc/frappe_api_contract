@@ -103,3 +103,23 @@ jobs:
           bench --site test_site run-tests --app frappe_api_contract
         env:
           TYPE: server
+
+      - name: Generate API contract
+        working-directory: /home/runner/frappe-bench
+        run: |
+          bench --site test_site generate-api-contract \
+            --app frappe_api_contract \
+            --api-folder apps/frappe_api_contract/frappe_api_contract/tests/fixtures/api \
+            --output-folder /tmp/api-contract \
+            --verbose
+          python - <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          spec = json.loads(pathlib.Path("/tmp/api-contract/openapi.json").read_text())
+          expected = "/api/method/frappe_api_contract.tests.fixtures.api.sample.create_item"
+          if expected not in spec["paths"]:
+              sys.exit(f"missing endpoint {expected}")
+          print(f"contract ok: {len(spec['paths'])} endpoint(s)")
+          PY

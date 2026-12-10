@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from frappe_api_contract.exceptions import ContractError
+from frappe_api_contract.generator.pipeline import ContractRequest, build_specification, run
+from frappe_api_contract.tests.support import (
+	ApiPackage,
+	install_fake_oasdiff,
+	install_fake_openapi_typescript,
+	install_frappe_stub,
+	make_frontend,
+	reset_frappe_stub,
+)
+from frappe_api_contract.utils.console import Console
+from frappe_api_contract.utils.oasdiff import run_breaking_change_check
+
+install_frappe_stub()
+
+SAMPLE = '''
+import frappe
+from typing import TypedDict
+
+
+class Item(TypedDict):
+	"""An item."""
+
+	name: str
+	quantity: int
+
+
+@frappe.whitelist()
+def list_items(limit: int = 10) -> list[Item]:
+	"""List items."""
+	return []
+'''
+
+CHANGED = '''
+import frappe
+from typing import TypedDict
+
+
+class Item(TypedDict):
+	"""An item."""
+
+	name: str
+	quantity: int
+
+
+@frappe.whitelist()
+def list_items(limit: int = 10, status: str = "open") -> list[Item]:
+	"""List items."""
+	return []
+'''
+
+BREAKING = '''
+import frappe
+from typing import TypedDict
+
+
+class Item(TypedDict):
+	"""An item."""
+
+	name: str
+	quantity: int
+
+
+@frappe.whitelist()
+def list_items(status: str, limit: int = 10) -> list[Item]:
+	"""List items."""
+	return []
+'''
+
+
+class EndToEndTest(unittest.TestCase):
+	def setUp(self) -> None:
+		reset_frappe_stub()
+		self._temporary = tempfile.TemporaryDirectory(prefix="fac-e2e-")
+		self.root = Path(self._temporary.name)
+		self._package = ApiPackage({"sample.py": SAMPLE})
+		self.package = self._package.__enter__()
+		self.frontend = make_frontend(self.root / "frontend")
+		install_fake_openapi_typescript(self.frontend)
+		self.openapi_file = self.root / "openapi" / "openapi.json"
+		self.typescript_file = self.frontend / "src" / "generated" / "api.d.ts"
+
+	def tearDown(self) -> None:
+		self._package.__exit__(None, None, None)
+		self._temporary.cleanup()
+
+	def request(self, check: bool) -> ContractRequest:
+		return ContractRequest(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			openapi_file=self.openapi_file,
+			frontend=self.frontend,
+			typescript_file=self.typescript_file,
+			check=check,
+			console=Console(),
+		)
+
+	def generate(self) -> int:
+		with redirect_stdout(io.StringIO()):
+			return run(self.request(check=False))
+
+	def check(self) -> tuple[int, str]:
+		output = io.StringIO()
+		with redirect_stdout(output):
+			code = run(self.request(check=True))
+		return code, output.getvalue()
+
+	def replace_api(self, source: str) -> None:
+		(self.package.api_folder / "sample.py").write_text(source, encoding="utf-8")
+		sys.modules.pop("demo_app.api.sample", None)
+
+	def test_generated_contract_describes_the_api(self) -> None:
+		self.assertEqual(self.generate(), 0)
+
+		document = json.loads(self.openapi_file.read_text(encoding="utf-8"))
+		operation = document["paths"]["/api/method/demo_app.api.sample.list_items"]["get"]
+		self.assertEqual(operation["operationId"], "demo_app_api_sample_list_items_get")
+		self.assertEqual(
+			[parameter["name"] for parameter in operation["parameters"]],
+			["limit"],
+		)
+		self.assertIn(
+			"/api/method/demo_app.api.sample.list_items", self.typescript_file.read_text(encoding="utf-8")
+		)
+
+	def test_contract_change_is_detected(self) -> None:
+		self.generate()
+		self.replace_api(CHANGED)
+
+		code, output = self.check()
+
+		self.assertEqual(code, 1)
+		self.assertIn("[FAIL] OpenAPI specification is outdated", output)
+		self.assertIn("[FAIL] TypeScript declarations are outdated", output)
+
+	def test_check_passes_again_after_regeneration(self) -> None:
+		self.generate()
+		self.replace_api(CHANGED)
+		self.generate()
+
+		code, output = self.check()
+
+		self.assertEqual(code, 0)
+		self.assertIn("Contract validation successful.", output)
+
+	def test_breaking_change_is_reported_against_the_committed_baseline(self) -> None:
+		self.generate()
+		self.replace_api(BREAKING)
+
+		specification = build_specification(self.package.app, self.package.api_folder, Console())
+		current = self.root / "current.json"
+		current.write_text(specification.text, encoding="utf-8")
+
+		binary = install_fake_oasdiff(self.root / "bin")
+		with mock.patch.dict(os.environ, {"PATH": f"{binary.parent}:{os.environ.get('PATH', '')}"}):
+			breaking, report = run_breaking_change_check(self.openapi_file, current, "ERR")
+
+		self.assertTrue(breaking)
+		self.assertIn("new-required-request-parameter status", report)
+
+	def test_missing_oasdiff_is_reported(self) -> None:
+		with mock.patch.dict(os.environ, {"PATH": str(self.root / "empty")}):
+			with self.assertRaises(ContractError) as raised:
+				run_breaking_change_check(self.openapi_file, self.openapi_file)
+
+		self.assertIn("oasdiff was not found", str(raised.exception))
+
+
+if __name__ == "__main__":
+	unittest.main()

@@ -1,0 +1,210 @@
+# Contract validation in CI
+
+Two levels, deliberately separate:
+
+- **Pull request validation** runs on every PR. It proves the committed artifacts match
+  the code, fails on a breaking API change, and type-checks the frontend. It never
+  regenerates and commits files: a developer regenerates and commits them when the
+  backend API changes.
+- **Integration validation** runs the same checks in an isolated, disposable bench built
+  from the project's own container setup. It needs no production data or credentials.
+
+Both use the commands documented in the [README](../README.md):
+
+| Step               | Command                                   |
+| ------------------ | ----------------------------------------- |
+| artifacts current? | `generate-api-contract ... --check`       |
+| breaking change?   | `compare-api-contract --fail-on ERR`      |
+| frontend compiles? | the frontend project's own `tsc --noEmit` |
+
+Install `oasdiff` once per job:
+
+```yaml
+- name: Install oasdiff
+  run: |
+    curl -sSfL https://raw.githubusercontent.com/oasdiff/oasdiff/main/install.sh \
+      | sh -s -- -b /usr/local/bin v1.11.7
+    oasdiff --version
+```
+
+## 1. Pull request validation
+
+Save as `.github/workflows/api-contract.yml` in the backend application repository and
+adjust the four `env` values.
+
+```yaml
+name: API contract
+
+on:
+  pull_request:
+
+concurrency:
+  group: api-contract-${{ github.event.number }}
+  cancel-in-progress: true
+
+env:
+  APP: ucm
+  API_FOLDER: apps/ucm/ucm/api
+  FRONTEND_FOLDER: apps/ucm_frontend
+  SITE: contract.localhost
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mariadb-admin ping" --health-interval=5s
+          --health-timeout=2s --health-retries=3
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: apps/${{ env.APP }}
+
+      - uses: actions/checkout@v6
+        with:
+          repository: your-org/ucm_frontend
+          path: apps/ucm_frontend
+          token: ${{ secrets.FRONTEND_REPO_TOKEN }}
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Install bench
+        working-directory: ~
+        run: |
+          pip install frappe-bench
+          bench init --skip-redis-config-generation --skip-assets \
+            --python "$(which python)" ~/frappe-bench
+          bench get-app frappe https://github.com/frappe/frappe --branch version-16
+          bench get-app ${{ env.APP }} "$GITHUB_WORKSPACE/apps/${{ env.APP }}"
+          bench get-app frappe_api_contract https://github.com/icrc/frappe_api_contract
+
+      - name: Create site
+        working-directory: ~/frappe-bench
+        run: |
+          bench new-site --db-root-password root --admin-password admin \
+            --mariadb-user-host-login-scope=% ${{ env.SITE }}
+          bench --site ${{ env.SITE }} install-app frappe_api_contract
+          bench --site ${{ env.SITE }} install-app ${{ env.APP }}
+
+      - name: Install oasdiff
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/oasdiff/oasdiff/main/install.sh \
+            | sh -s -- -b /usr/local/bin v1.11.7
+
+      - name: Generated artifacts are up to date
+        working-directory: ~/frappe-bench
+        run: |
+          bench --site ${{ env.SITE }} generate-api-contract \
+            --app ${{ env.APP }} \
+            --api-folder ${{ env.API_FOLDER }} \
+            --frontend-folder ${{ env.FRONTEND_FOLDER }} \
+            --check
+
+      - name: No breaking API changes
+        working-directory: ~/frappe-bench
+        run: |
+          bench --site ${{ env.SITE }} compare-api-contract \
+            --app ${{ env.APP }} \
+            --api-folder ${{ env.API_FOLDER }} \
+            --fail-on ERR
+
+      - name: Frontend type check
+        working-directory: apps/ucm_frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec tsc --noEmit
+```
+
+Notes:
+
+- `--check` fails when `openapi/openapi.json` or `src/generated/api.d.ts` differ from what
+  the current code produces: the "did you forget to regenerate?" guard.
+- `compare-api-contract` reads the committed baseline from `<app>/openapi/openapi.json`;
+  pass `--baseline` if the contract lives elsewhere.
+- The TypeScript step is the behavioural check: a changed response property breaks `tsc`
+  in the frontend, not only the diff.
+- Keep the frontend's `openapi-typescript` version pinned in its own lockfile; the
+
+## 2. Integration validation
+
+Use the project's existing development container, its `development/` scripts and a
+disposable site. Nothing here is Docker-specific: the same image runs under Podman or
+Docker, and every script derives its paths from its own location.
+
+```yaml
+name: API contract (integration)
+
+on:
+  pull_request:
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build the development image
+        run: |
+          .devcontainer/init-env.sh
+          podman build -t frappe-devcontainer -f .devcontainer/Dockerfile .
+
+      - name: Install bench and the apps from apps.json
+        run: |
+          podman run --rm -v "$PWD:/workspace:z" -w /workspace/development \
+            frappe-devcontainer ./install-bench.sh
+          podman run --rm -v "$PWD:/workspace:z" -w /workspace/development \
+            frappe-devcontainer ./get-apps.sh
+
+      - name: Create a disposable site
+        run: |
+          podman run --rm --network host -v "$PWD:/workspace:z" \
+            -w /workspace/development frappe-devcontainer ./create-site.sh
+
+      - name: Generate the contract in check mode
+        run: |
+          podman run --rm --network host -v "$PWD:/workspace:z" \
+            -w /workspace/development/frappe-bench frappe-devcontainer \
+            bench --site contract.localhost generate-api-contract \
+              --app ucm \
+              --api-folder apps/ucm/ucm/api \
+              --frontend-folder apps/ucm_frontend \
+              --check
+
+      - name: Detect breaking changes
+        run: |
+          podman run --rm --network host -v "$PWD:/workspace:z" \
+            -w /workspace/development/frappe-bench frappe-devcontainer \
+            bench --site contract.localhost compare-api-contract \
+              --app ucm \
+              --api-folder apps/ucm/ucm/api \
+              --fail-on ERR
+```
+
+`create-site.sh` installs the apps listed in `development/apps.json`, so the workflow
+never needs a hand-maintained app list. Adjust the site and folder names to the project's
+own.
+
+## Rules for both workflows
+
+- Never run the generator without `--check` in CI: regeneration is a developer action.
+- Never commit artifacts from CI, and never let CI push to the default branch.
+- Compare against the committed baseline, never against an artifact produced earlier in
+  the same job.
+- A failing `--fail-on ERR` is a real contract break. If it is intentional, regenerate,
+  commit the new specification and say so in the pull request. `oasdiff` supports
+  `--err-ignore` when a specific, accepted change must be tolerated.
+
+  generator always uses the frontend's copy.
