@@ -96,7 +96,7 @@ class EndToEndTest(unittest.TestCase):
 		self.addCleanup(self._tools.stop)
 		self.frontend = self.root / "frontend"
 		self.frontend.mkdir()
-		self.openapi_file = self.root / "openapi" / "openapi.json"
+		self.site_spec_file = self.root / "sites" / "demo.localhost" / "openapi" / "demo_app.json"
 		self.typescript_folder = self.frontend / "src" / "types" / "api"
 
 	def tearDown(self) -> None:
@@ -107,7 +107,7 @@ class EndToEndTest(unittest.TestCase):
 		return ContractRequest(
 			app=self.package.app,
 			api_folder=self.package.api_folder,
-			openapi_file=self.openapi_file,
+			site_spec_file=self.site_spec_file,
 			frontend=self.frontend,
 			typescript_folder=self.typescript_folder,
 			check=check,
@@ -131,7 +131,7 @@ class EndToEndTest(unittest.TestCase):
 	def test_generated_contract_describes_the_api(self) -> None:
 		self.assertEqual(self.generate(), 0)
 
-		document = json.loads(self.openapi_file.read_text(encoding="utf-8"))
+		document = json.loads(self.site_spec_file.read_text(encoding="utf-8"))
 		operation = document["paths"]["/api/method/demo_app.api.sample.list_items"]["get"]
 		self.assertEqual(operation["operationId"], "demo_app_api_sample_list_items_get")
 		self.assertEqual(
@@ -152,7 +152,6 @@ class EndToEndTest(unittest.TestCase):
 		code, output = self.check()
 
 		self.assertEqual(code, 1)
-		self.assertIn("[FAIL] OpenAPI specification is outdated", output)
 		self.assertIn("[FAIL] TypeScript declarations are outdated", output)
 
 	def test_check_passes_again_after_regeneration(self) -> None:
@@ -165,7 +164,7 @@ class EndToEndTest(unittest.TestCase):
 		self.assertEqual(code, 0)
 		self.assertIn("Contract validation successful.", output)
 
-	def test_breaking_change_is_reported_against_the_committed_baseline(self) -> None:
+	def test_breaking_change_is_reported_against_the_published_baseline(self) -> None:
 		self.generate()
 		self.replace_api(BREAKING)
 
@@ -178,7 +177,7 @@ class EndToEndTest(unittest.TestCase):
 			mock.patch.dict(os.environ, {"PATH": f"{binary.parent}:{os.environ.get('PATH', '')}"}),
 			mock.patch.object(oasdiff, "common_locations", return_value=[]),
 		):
-			breaking, report = run_breaking_change_check(self.openapi_file, current, "ERR")
+			breaking, report = run_breaking_change_check(self.site_spec_file, current, "ERR")
 
 		self.assertTrue(breaking)
 		self.assertIn("new-required-request-parameter status", report)
@@ -189,7 +188,7 @@ class EndToEndTest(unittest.TestCase):
 			mock.patch.object(oasdiff, "common_locations", return_value=[]),
 		):
 			with self.assertRaises(ContractError) as raised:
-				run_breaking_change_check(self.openapi_file, self.openapi_file)
+				run_breaking_change_check(self.site_spec_file, self.site_spec_file)
 
 		self.assertIn("oasdiff was not found", str(raised.exception))
 

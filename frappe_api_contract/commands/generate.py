@@ -20,8 +20,6 @@ from frappe_api_contract.utils.paths import (
 	resolve_app,
 	resolve_frontend_folder,
 	resolve_frontend_output,
-	resolve_openapi_file,
-	resolve_output_folder,
 	resolve_site_spec_file,
 )
 
@@ -39,14 +37,15 @@ class CommandError(click.ClickException):
 	"--frontend-folder",
 	help="Folder that receives the TypeScript declarations, from the app root. Defaults to <app>/frontend.",
 )
-@click.option("--output-folder", help="Directory for openapi.json, from the app root. Defaults to openapi.")
 @click.option(
 	"--frontend-output",
 	help="Folder, relative to the frontend folder, that receives one .ts file per API module. "
 	"Defaults to src/types/api.",
 )
 @click.option(
-	"--check", is_flag=True, help="Report whether generated artifacts are up to date without writing files."
+	"--check",
+	is_flag=True,
+	help="Report whether the committed TypeScript declarations are up to date without writing files.",
 )
 @click.option("--verbose", is_flag=True, help="Print discovery and generation diagnostics.")
 @pass_context
@@ -55,12 +54,11 @@ def generate_api_contract(
 	app: str | None = None,
 	api_folder: str | None = None,
 	frontend_folder: str | None = None,
-	output_folder: str | None = None,
 	frontend_output: str | None = None,
 	check: bool = False,
 	verbose: bool = False,
 ) -> None:
-	"""Generate an OpenAPI specification and TypeScript declarations for selected APIs."""
+	"""Generate an OpenAPI specification published to the site and TypeScript declarations."""
 	if not context.sites:
 		raise SiteNotSpecifiedError
 
@@ -68,9 +66,7 @@ def generate_api_contract(
 	frappe.init(site=context.sites[0])
 	try:
 		connect_site(console)
-		request = _build_request(
-			app, api_folder, frontend_folder, output_folder, frontend_output, check, console
-		)
+		request = _build_request(app, api_folder, frontend_folder, frontend_output, check, console)
 		code = run(request)
 	except ContractError as exc:
 		raise CommandError(str(exc)) from exc
@@ -92,7 +88,6 @@ def _build_request(
 	app: str | None,
 	api_folder: str | None,
 	frontend_folder: str | None,
-	output_folder: str | None,
 	frontend_output: str | None,
 	check: bool,
 	console: Console,
@@ -108,13 +103,12 @@ def _build_request(
 	if frontend is None:
 		console.detail(
 			f"No frontend folder at {app_paths.root / DEFAULT_FRONTEND_FOLDER}; "
-			"generating the OpenAPI specification only."
+			"generating the site specification only."
 		)
 
 	return ContractRequest(
 		app=app_paths.name,
 		api_folder=api,
-		openapi_file=resolve_openapi_file(resolve_output_folder(output_folder, app_paths)),
 		site_spec_file=_site_spec_file(app_paths, console),
 		frontend=frontend,
 		typescript_folder=resolve_frontend_output(frontend, frontend_output) if frontend else None,
@@ -124,7 +118,7 @@ def _build_request(
 
 
 def _site_spec_file(app: AppPaths, console: Console) -> Path | None:
-	"""Where /swagger will read the contract; publishing is skipped when this cannot be resolved."""
+	"""Where the contract is published for /swagger; publishing is skipped when this cannot be resolved."""
 	try:
 		return resolve_site_spec_file(app.name)
 	except Exception as exc:

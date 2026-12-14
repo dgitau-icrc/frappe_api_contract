@@ -8,6 +8,7 @@ the generator logic can be tested without a database or a site.
 from __future__ import annotations
 
 import functools
+import subprocess
 import sys
 import tempfile
 import types
@@ -108,6 +109,24 @@ def install_fake_oasdiff(directory: Path) -> Path:
 	script.write_text(FAKE_OASDIFF_SOURCE, encoding="utf-8")
 	script.chmod(0o755)
 	return script
+
+
+def git(repository: Path, *arguments: str) -> None:
+	"""Run git in ``repository`` with a throwaway identity, for tests that need history."""
+	subprocess.run(
+		[
+			"git",
+			"-c",
+			"user.name=frappe-api-contract",
+			"-c",
+			"user.email=frappe-api-contract@example.com",
+			"-C",
+			str(repository),
+			*arguments,
+		],
+		capture_output=True,
+		check=True,
+	)
 
 
 def install_frappe_stub() -> bool:

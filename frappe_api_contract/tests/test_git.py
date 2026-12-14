@@ -1,0 +1,200 @@
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from frappe_api_contract.exceptions import ContractError
+from frappe_api_contract.generator.pipeline import build_specification
+from frappe_api_contract.generator.revisions import build_revision_specification
+from frappe_api_contract.tests.support import (
+	ApiPackage,
+	git,
+	install_frappe_stub,
+	reset_frappe_stub,
+)
+from frappe_api_contract.utils.console import Console
+from frappe_api_contract.utils.git import export_revision, repository_root, resolve_revision
+from frappe_api_contract.utils.paths import AppPaths
+
+install_frappe_stub()
+
+GIT = shutil.which("git")
+
+BASELINE = '''
+import frappe
+
+
+@frappe.whitelist()
+def list_items(limit: int = 10) -> list[str]:
+	"""List items."""
+	return []
+'''
+
+CHANGED = '''
+import frappe
+
+
+@frappe.whitelist()
+def list_items(limit: int = 10, status: str = "open") -> list[str]:
+	"""List items."""
+	return []
+'''
+
+PATH = "/api/method/demo_app.api.sample.list_items"
+
+
+@unittest.skipUnless(GIT, "git is not installed")
+class RepositoryTest(unittest.TestCase):
+	def setUp(self) -> None:
+		self._temporary = tempfile.TemporaryDirectory(prefix="fac-git-")
+		self.root = Path(self._temporary.name) / "repository"
+		self.root.mkdir()
+		git(self.root, "init", "--quiet")
+		(self.root / "module.py").write_text("first\n", encoding="utf-8")
+		git(self.root, "add", ".")
+		git(self.root, "commit", "--quiet", "-m", "first")
+
+	def tearDown(self) -> None:
+		self._temporary.cleanup()
+
+	def test_repository_root_is_found_from_a_subfolder(self) -> None:
+		nested = self.root / "package" / "api"
+		nested.mkdir(parents=True)
+
+		self.assertEqual(repository_root(nested), self.root.resolve())
+
+	def test_folder_outside_a_repository_is_reported(self) -> None:
+		outside = Path(self._temporary.name) / "outside"
+		outside.mkdir()
+
+		with self.assertRaises(ContractError) as raised:
+			repository_root(outside)
+
+		self.assertIn("not inside a git repository", str(raised.exception))
+
+	def test_revision_resolves_to_a_commit(self) -> None:
+		self.assertEqual(len(resolve_revision(self.root, "HEAD")), 40)
+
+	def test_branch_names_are_resolved(self) -> None:
+		git(self.root, "branch", "baseline")
+
+		self.assertEqual(resolve_revision(self.root, "baseline"), resolve_revision(self.root, "HEAD"))
+
+	def test_unknown_revision_is_reported(self) -> None:
+		with self.assertRaises(ContractError) as raised:
+			resolve_revision(self.root, "does-not-exist")
+
+		self.assertIn("was not found", str(raised.exception))
+
+	def test_export_revision_writes_the_files_of_that_revision(self) -> None:
+		first = resolve_revision(self.root, "HEAD")
+		(self.root / "module.py").write_text("second\n", encoding="utf-8")
+		(self.root / "later.py").write_text("later\n", encoding="utf-8")
+		git(self.root, "add", ".")
+		git(self.root, "commit", "--quiet", "-m", "second")
+
+		destination = Path(self._temporary.name) / "export"
+		export_revision(self.root, first, Path("."), destination)
+
+		self.assertEqual((destination / "module.py").read_text(encoding="utf-8"), "first\n")
+		self.assertFalse((destination / "later.py").exists())
+
+
+@unittest.skipUnless(GIT, "git is not installed")
+class RevisionSpecificationTest(unittest.TestCase):
+	def setUp(self) -> None:
+		reset_frappe_stub()
+		self._package = ApiPackage({"sample.py": BASELINE})
+		self.package = self._package.__enter__()
+		git(self.package.root, "init", "--quiet")
+		git(self.package.root, "add", ".")
+		git(self.package.root, "commit", "--quiet", "-m", "baseline")
+		self.app = AppPaths(
+			name=self.package.app,
+			package=self.package.package.resolve(),
+			root=self.package.root.resolve(),
+		)
+
+	def tearDown(self) -> None:
+		self._package.__exit__(None, None, None)
+
+	def replace_api(self, source: str) -> None:
+		(self.package.api_folder / "sample.py").write_text(source, encoding="utf-8")
+		sys.modules.pop("demo_app.api.sample", None)
+
+	def parameters(self, text: str) -> list[str]:
+		document = json.loads(text)
+		return [parameter["name"] for parameter in document["paths"][PATH]["get"]["parameters"]]
+
+	def test_baseline_is_generated_from_the_revision(self) -> None:
+		self.replace_api(CHANGED)
+
+		baseline = build_revision_specification(self.app, self.package.api_folder, "HEAD", Console())
+		current = build_specification(self.app.name, self.package.api_folder, Console())
+
+		self.assertEqual(self.parameters(baseline.text), ["limit"])
+		self.assertEqual(self.parameters(current.text), ["limit", "status"])
+
+	def test_an_unchanged_api_produces_an_identical_document(self) -> None:
+		baseline = build_revision_specification(self.app, self.package.api_folder, "HEAD", Console())
+		current = build_specification(self.app.name, self.package.api_folder, Console())
+
+		self.assertEqual(baseline.text, current.text)
+
+	def test_a_folder_missing_at_the_revision_is_reported(self) -> None:
+		extra = self.package.api_folder / "extra"
+		extra.mkdir()
+
+		with self.assertRaises(ContractError) as raised:
+			build_revision_specification(self.app, extra, "HEAD", Console())
+
+		self.assertIn("does not exist at 'HEAD'", str(raised.exception))
+
+	def test_baseline_generation_leaves_the_working_tree_untouched(self) -> None:
+		self.replace_api(CHANGED)
+		before = {path: path.stat().st_mtime_ns for path in self.package.root.rglob("*.py")}
+
+		build_revision_specification(self.app, self.package.api_folder, "HEAD", Console())
+
+		after = {path: path.stat().st_mtime_ns for path in self.package.root.rglob("*.py")}
+		self.assertEqual(before, after)
+		self.assertEqual((self.package.api_folder / "sample.py").read_text(encoding="utf-8"), CHANGED)
+
+
+@unittest.skipUnless(GIT, "git is not installed")
+class NestedApplicationTest(unittest.TestCase):
+	"""The repository root can be above the application root, as in a monorepo."""
+
+	def setUp(self) -> None:
+		reset_frappe_stub()
+		self._package = ApiPackage({"sample.py": BASELINE})
+		self.package = self._package.__enter__()
+		git(self.package.root.parent, "init", "--quiet")
+		git(self.package.root.parent, "add", ".")
+		git(self.package.root.parent, "commit", "--quiet", "-m", "baseline")
+		self.app = AppPaths(
+			name=self.package.app,
+			package=self.package.package.resolve(),
+			root=self.package.root.resolve(),
+		)
+
+	def tearDown(self) -> None:
+		self._package.__exit__(None, None, None)
+
+	def test_baseline_is_exported_relative_to_the_repository_root(self) -> None:
+		(self.package.api_folder / "sample.py").write_text(CHANGED, encoding="utf-8")
+		sys.modules.pop("demo_app.api.sample", None)
+
+		baseline = build_revision_specification(self.app, self.package.api_folder, "HEAD", Console())
+
+		document = json.loads(baseline.text)
+		parameters = [item["name"] for item in document["paths"][PATH]["get"]["parameters"]]
+		self.assertEqual(parameters, ["limit"])
+
+
+if __name__ == "__main__":
+	unittest.main()

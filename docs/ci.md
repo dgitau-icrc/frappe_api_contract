@@ -2,10 +2,10 @@
 
 Two levels, deliberately separate:
 
-- **Pull request validation** runs on every PR. It proves the committed artifacts match
-  the code, fails on a breaking API change, and type-checks the frontend. It never
-  regenerates and commits files: a developer regenerates and commits them when the
-  backend API changes.
+- **Pull request validation** runs on every PR. It proves the committed TypeScript
+  declarations match the code, fails on a breaking API change against the target branch,
+  and type-checks the frontend. It never regenerates and commits files: a developer
+  regenerates and commits the declarations when the backend API changes.
 - **Integration validation** runs the same checks in an isolated, disposable bench built
   from the project's own container setup. It needs no production data or credentials.
 
@@ -69,6 +69,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           path: apps/${{ env.APP }}
+          fetch-depth: 0
 
       - uses: actions/checkout@v6
         with:
@@ -126,6 +127,7 @@ jobs:
           bench --site ${{ env.SITE }} compare-api-contract \
             --app ${{ env.APP }} \
             --api-folder ${{ env.API_FOLDER }} \
+            --revision origin/${{ github.base_ref }} \
             --fail-on ERR
 
       - name: Frontend type check
@@ -143,11 +145,14 @@ Notes:
   `apps/ucm/frontend`.
 - `yarn install` in `apps/frappe_api_contract` installs the `openapi-typescript` the
   generator runs. The frontend only needs its own dependencies for `tsc`.
-- `--check` fails when `openapi/openapi.json` or the declarations in
-  `src/types/api/` differ from what the current code produces: the "did you forget to
-  regenerate?" guard.
-- `compare-api-contract` reads the committed baseline from `<app>/openapi/openapi.json`;
-  pass `--baseline` if the contract lives elsewhere.
+- The specification is published to the site, not committed; `--check` fails when the
+  declarations in `src/types/api/` differ from what the current code produces: the "did
+  you forget to regenerate?" guard.
+- `compare-api-contract` generates both documents from git: the baseline from
+  `<app>` at `--revision` (here the target branch, so the checkout needs full history) and
+  the current one from the working tree. Nothing is committed and nothing is written into
+  the repository; the two temporary JSON files live in a temporary directory that is
+  removed afterwards.
 - The TypeScript step is the behavioural check: a changed response property breaks `tsc`
   in the frontend, not only the diff.
 
@@ -214,8 +219,8 @@ needs a hand-maintained app list.
 
 - Never run the generator without `--check` in CI: regeneration is a developer action.
 - Never commit artifacts from CI, and never let CI push to the default branch.
-- Compare against the committed baseline, never against an artifact produced earlier in
-  the same job.
+- Compare against a git revision (`--revision`), never against an artifact produced earlier
+  in the same job. The specification is never committed: only the declarations are.
 - A failing `--fail-on ERR` is a real contract break. If it is intentional, regenerate,
-  commit the new specification and say so in the pull request. `oasdiff` supports
+  commit the new declarations and say so in the pull request. `oasdiff` supports
   `--err-ignore` when a specific, accepted change must be tolerated.

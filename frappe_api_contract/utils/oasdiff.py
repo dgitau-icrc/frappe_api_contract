@@ -73,7 +73,7 @@ def common_locations() -> list[Path]:
 def run_breaking_change_check(
 	baseline: Path, revision: Path, fail_on: str = "ERR", binary: str | None = None
 ) -> tuple[bool, str]:
-	"""Compare a committed baseline with a freshly generated specification.
+	"""Compare the baseline specification of a revision with the current one.
 
 	Returns ``(has_breaking_changes, report)``.
 	"""

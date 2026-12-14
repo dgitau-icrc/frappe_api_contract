@@ -9,10 +9,8 @@ import frappe.utils
 
 from frappe_api_contract.exceptions import ContractError
 
-OPENAPI_FILENAME = "openapi.json"
 DEFAULT_FRONTEND_FOLDER = "frontend"
 DEFAULT_FRONTEND_OUTPUT = Path("src/types/api")
-DEFAULT_OPENAPI_OUTPUT = "openapi"
 
 
 @dataclass(frozen=True)
@@ -91,17 +89,9 @@ def resolve_frontend_folder(value: str | None, app: AppPaths) -> Path | None:
 	return folder
 
 
-def resolve_output_folder(value: str | None, app: AppPaths) -> Path:
-	return resolve_input_path(value, app.root) if value else app.root / DEFAULT_OPENAPI_OUTPUT
-
-
 def resolve_site_spec_file(app: str) -> Path:
 	"""Where the contract is published for this site: ``sites/<site>/openapi/<app>.json``."""
 	return Path(frappe.get_site_path("openapi")) / f"{app}.json"
-
-
-def resolve_openapi_file(output_folder: Path) -> Path:
-	return output_folder / OPENAPI_FILENAME
 
 
 def resolve_frontend_output(frontend: Path, value: str | None) -> Path:

@@ -17,23 +17,23 @@ from frappe_api_contract.commands.generate import (
 )
 from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.generator.pipeline import build_specification
+from frappe_api_contract.generator.revisions import build_revision_specification
 from frappe_api_contract.utils.console import Console
 from frappe_api_contract.utils.oasdiff import find_binary, run_breaking_change_check
-from frappe_api_contract.utils.paths import (
-	OPENAPI_FILENAME,
-	resolve_api_folder,
-	resolve_app,
-	resolve_input_path,
-	resolve_openapi_file,
-	resolve_output_folder,
-)
+from frappe_api_contract.utils.paths import resolve_api_folder, resolve_app
+
+BASELINE_FILENAME = "baseline.json"
+CURRENT_FILENAME = "current.json"
 
 
 @click.command("compare-api-contract")
 @click.option("--app", help="Backend Frappe application to document.")
 @click.option("--api-folder", help="Directory scanned for whitelisted API functions, from the app root.")
 @click.option(
-	"--baseline", help="Committed OpenAPI specification, from the app root. Defaults to openapi/openapi.json."
+	"--revision",
+	default="HEAD",
+	show_default=True,
+	help="Git revision (commit, branch or tag) whose API contract is the baseline.",
 )
 @click.option(
 	"--fail-on",
@@ -51,12 +51,12 @@ def compare_api_contract(
 	context: CliCtxObj,
 	app: str | None = None,
 	api_folder: str | None = None,
-	baseline: str | None = None,
+	revision: str = "HEAD",
 	fail_on: str = "ERR",
 	oasdiff_binary: str | None = None,
 	verbose: bool = False,
 ) -> None:
-	"""Detect breaking API changes between the committed specification and the current code."""
+	"""Detect breaking API changes between a git revision and the working tree."""
 	if not context.sites:
 		raise SiteNotSpecifiedError
 
@@ -73,30 +73,23 @@ def compare_api_contract(
 			),
 			app_paths,
 		)
-		baseline_file = (
-			resolve_input_path(baseline, app_paths.root)
-			if baseline
-			else resolve_openapi_file(resolve_output_folder(None, app_paths))
-		)
-		if not baseline_file.is_file():
-			raise ContractError(
-				f"Committed baseline not found: {baseline_file}. "
-				"Generate and commit the OpenAPI specification before comparing against it."
-			)
 
-		specification = build_specification(app_paths.name, folder, console)
+		baseline = build_revision_specification(app_paths, folder, revision, console)
+		current = build_specification(app_paths.name, folder, console)
 		with tempfile.TemporaryDirectory(prefix="frappe-api-contract-") as directory:
-			current = Path(directory) / OPENAPI_FILENAME
-			current.write_text(specification.text, encoding="utf-8")
-			breaking, report = run_breaking_change_check(baseline_file, current, fail_on, oasdiff_binary)
+			baseline_file = Path(directory) / BASELINE_FILENAME
+			current_file = Path(directory) / CURRENT_FILENAME
+			baseline_file.write_text(baseline.text, encoding="utf-8")
+			current_file.write_text(current.text, encoding="utf-8")
+			breaking, report = run_breaking_change_check(baseline_file, current_file, fail_on, oasdiff_binary)
 
 		if report:
 			console.info(report)
 		if breaking:
-			console.info(f"Breaking API changes detected (oasdiff --fail-on {fail_on}).")
+			console.info(f"Breaking API changes detected against '{revision}' (oasdiff --fail-on {fail_on}).")
 			raise click.exceptions.Exit(1)
 
-		console.info("No breaking API changes detected.")
+		console.info(f"No breaking API changes against '{revision}'.")
 	except ContractError as exc:
 		raise CommandError(str(exc)) from exc
 	finally:

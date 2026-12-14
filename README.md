@@ -18,13 +18,13 @@ API discovery      whitelisted functions, whitelist metadata, signatures, annota
 OpenAPI generator  /api/method/<dotted.path>, request/response schemas, components
         |
         v
-openapi/openapi.json   <- validated, deterministic, committed
+sites/<site>/openapi/<app>.json   <- validated, deterministic, published for /swagger
         |
         v
 openapi-typescript (installed in frappe_api_contract with yarn)
         |
         v
-frontend/src/types/api/
+frontend/src/types/api/            <- committed with the frontend
 ├── index.ts            one namespace per module
 ├── user_access.ts      one file per API module, mirroring the api folder
 └── reports/monthly.ts
@@ -32,7 +32,8 @@ frontend/src/types/api/
 
 The OpenAPI document is the single source of truth for the types: TypeScript is never
 generated from Python annotations directly, so the frontend contract cannot drift from
-the documented backend API.
+the documented backend API. The specification itself is written into the site, not into
+the application repository; only the frontend declarations are committed.
 
 ## Installation
 
@@ -68,9 +69,8 @@ result where you point it.
 | `--app`             | yes      | Installed Frappe application to document.                                             |
 | `--api-folder`      | yes      | The only directory scanned for API modules, from the app root (e.g. `ucm/api`).        |
 | `--frontend-folder` | no       | Folder that receives the declarations, from the app root (e.g. `prot`). Default `<app>/frontend`. |
-| `--output-folder`   | no       | Where `openapi.json` is written, from the app root. Default `openapi`.                 |
 | `--frontend-output` | no       | Folder, relative to the frontend folder, that receives one `.ts` file per API module. Default `src/types/api`. |
-| `--check`           | no       | Compare against the committed artifacts instead of writing.                           |
+| `--check`           | no       | Compare the committed declarations against the current code instead of writing.        |
 | `--verbose`         | no       | Print discovery and generation diagnostics.                                           |
 
 **Every path is read from the selected application's root** (`apps/<app>/`), never from
@@ -83,7 +83,6 @@ the bench. An absolute path is used exactly as it is. For `--app ucm` (root `app
 | `--frontend-folder prot`           | `apps/ucm/prot`                                |
 | `--frontend-folder` (omitted)      | `apps/ucm/frontend`, if it exists              |
 | `--frontend-folder /home/me/web`   | `/home/me/web`, outside the app                |
-| `--output-folder docs/api`         | `apps/ucm/docs/api`                            |
 
 A path inside the app is therefore passed from its base: `prot`, `frontend` or `ucm/api`,
 never `apps/ucm/prot` or `apps/ucm/ucm/api`, which would be read as `apps/ucm/apps/ucm/...`.
@@ -95,22 +94,22 @@ frontend folder can be anywhere.
 When `--app` or `--api-folder` is omitted in an interactive terminal, the command asks for
 it, suggesting `<package>/api` for the API folder. In CI, where stdin is not a terminal, a
 missing option is a usage error and the command exits with status 2. When no
-`apps/<app>/frontend` exists and no `--frontend-folder` is given, only the OpenAPI document is
-generated.
+`apps/<app>/frontend` exists and no `--frontend-folder` is given, only the site
+specification is written.
 
 Exit codes: `0` success, `1` contract check failed or breaking change detected,
 `2` invalid input, discovery, generation or validation failure.
 
 ### `compare-api-contract`
 
-Compares a committed baseline with a freshly generated specification using `oasdiff`,
-without touching the working tree.
+Compares the contract of a git revision with the working tree using `oasdiff`, without
+touching the working tree.
 
 | Argument       | Required | Description                                                     |
 | -------------- | -------- | --------------------------------------------------------------- |
 | `--app`        | yes      | Installed Frappe application to document.                       |
 | `--api-folder` | yes      | Directory scanned for API modules, from the app root (e.g. `ucm/api`). |
-| `--baseline`   | no       | Committed specification, from the app root. Default `openapi/openapi.json`. |
+| `--revision`   | no       | Git revision (commit, branch or tag) that provides the baseline. Default `HEAD`. |
 | `--fail-on`    | no       | `ERR` (default) or `WARN`.                                      |
 | `--oasdiff`    | no       | Path to the oasdiff binary. Defaults to `$OASDIFF_BIN`, then PATH. |
 | `--verbose`    | no       | Print discovery and generation diagnostics.                     |
@@ -135,40 +134,40 @@ bench --site dev.localhost generate-api-contract \
 - `--api-folder ucm/api` is the only folder scanned and has to stay inside the Python
   package `apps/ucm/ucm/`. Omit it at a terminal and the command suggests `ucm/api`.
 - `--frontend-folder prot` receives the declarations. Omit it and the command uses
-  `apps/ucm/frontend`; when neither exists only the OpenAPI document is generated. A
+  `apps/ucm/frontend`; when neither exists only the site specification is written. A
   frontend in another repository is passed as an absolute path, for example
   `/home/me/work/ucm_frontend`, which is used as it is.
-- `--output-folder` defaults to `openapi`, so the specification is written to
-  `apps/ucm/openapi/openapi.json`. `--frontend-output` defaults to `src/types/api`,
-  always relative to the frontend folder, so the declarations land in
-  `apps/ucm/prot/src/types/api`. Another folder such as `src/client/api` is accepted
-  when the frontend expects them elsewhere: it is a folder, not a `.ts` file, and it
-  cannot escape the frontend folder.
+- The specification is published to `sites/<site>/openapi/<app>.json`, which is what
+  `/swagger` serves. `--frontend-output` defaults to `src/types/api`, always relative to
+  the frontend folder, so the declarations land in `apps/ucm/prot/src/types/api`. Another
+  folder such as `src/client/api` is accepted when the frontend expects them elsewhere: it
+  is a folder, not a `.ts` file, and it cannot escape the frontend folder.
 
-The command writes the specification and one declaration file per API module, keeping the
-api folder layout:
+The command publishes one specification for the site and one declaration file per API
+module, keeping the api folder layout:
 
 ```
 apps/ucm/
 ├── ucm/
 │   └── api/                     user_access.py, reports/monthly.py, ...
-├── prot/
-│   └── src/
-│       └── types/
-│           └── api/             one file per module, same layout as the api folder
-│               ├── __init__.ts  endpoints defined in api/__init__.py, when present
-│               ├── index.ts     one namespace per module
-│               ├── reports/
-│               │   └── monthly.ts
-│               └── user_access.ts
-└── openapi/
-    └── openapi.json             committed, the source of truth
+└── prot/
+    └── src/
+        └── types/
+            └── api/             one file per module, same layout as the api folder
+                ├── __init__.ts  endpoints defined in api/__init__.py, when present
+                ├── index.ts     one namespace per module
+                ├── reports/
+                │   └── monthly.ts
+                └── user_access.ts
+
+sites/dev.localhost/openapi/ucm.json   published for /swagger
 ```
 
-The same command with `--check` compares the committed files against the current code
-instead of writing them, and `compare-api-contract` with the same `--app` and
-`--api-folder` checks the regenerated specification against `openapi/openapi.json` for
-breaking changes.
+The specification is never written into `apps/ucm/` and never committed: it lives on the
+site, and the TypeScript declarations are the artifact the repository carries. The same
+command with `--check` compares those declarations against the current code instead of
+writing them, and `compare-api-contract` with the same `--app` and `--api-folder` compares
+the working tree against a git revision for breaking changes.
 
 ## Swagger at `/swagger`
 
@@ -179,12 +178,10 @@ http://dev.localhost:8000/swagger
 http://dev.localhost:8000/swagger?app=ucm
 ```
 
-Generation writes the specification into the application **and** publishes a copy to the
-site:
+Generation publishes the specification to the site:
 
 ```
-apps/ucm/openapi/openapi.json            committed, the source of truth
-sites/dev.localhost/openapi/ucm.json     published, what /swagger serves
+sites/dev.localhost/openapi/ucm.json     what /swagger serves
 ```
 
 `/swagger` lists only the applications whose contract was published **for the current
@@ -194,9 +191,8 @@ site. It requires a logged-in user (guests are sent to the login page), is never
 and is not added to the sitemap. When nothing has been published yet it shows the site
 name, the folder it reads and the exact command to run.
 
-`--check` never publishes: it only compares the repository artifacts, so CI stays
-read-only. If the site folder cannot be resolved, the command prints a warning and writes
-the specification only.
+`--check` never publishes, so CI stays read-only. If the site folder cannot be resolved,
+the command prints a warning and only writes the TypeScript declarations.
 
 Swagger UI itself is bundled by the app:
 
@@ -209,9 +205,8 @@ yarn build:swagger     # copies swagger-ui into frappe_api_contract/public/dist/
 The copy lands in `public/dist`, which the app's `.gitignore` treats as build output, so it
 is a local (or image build) step rather than a commit. When the files or the
 `/assets/frappe_api_contract` symlink are missing, the page falls back to the pinned
-`swagger-ui-dist` CDN, so `/swagger` works either way. Specifications written to a custom
-`--output-folder` are not picked up; only the default `<app>/openapi/openapi.json` is
-published.
+`swagger-ui-dist` CDN, so `/swagger` works either way. The page reads the copy published
+by the command, `sites/<site>/openapi/<app>.json`.
 
 ## What the generator reads
 
@@ -253,8 +248,9 @@ published.
 - The document is validated before it is written (OpenAPI version, `info`, paths,
   parameters, request bodies, responses, unique operation ids, resolvable local `$ref`s,
   schema shapes). Generation fails instead of writing an invalid document.
-- The same document is also published to `sites/<site>/openapi/<app>.json`, which is what
-  `/swagger` serves. `--check` never writes that copy, so CI stays read-only.
+- The document is published to `sites/<site>/openapi/<app>.json`, which is what `/swagger`
+  serves, and is not written into the application repository. `--check` never writes that
+  copy, so CI stays read-only.
 
 ## Supported annotations
 
@@ -322,42 +318,49 @@ API contract check
 [PASS] API discovery (12 endpoint(s))
 [PASS] OpenAPI generation
 [PASS] OpenAPI validation
-[PASS] OpenAPI specification is up to date: apps/my_app/openapi/openapi.json
 [PASS] TypeScript declarations are up to date: apps/my_frontend/src/types/api (14 file(s))
 
 Contract validation successful.
 ```
 
-Any difference is reported as `[FAIL] ... is outdated` (with the number of changed and
-stale files) or `[FAIL] ... is missing`, a hint to regenerate is printed and the command
-exits with status 1. Check mode never writes into the repository, never creates output
-directories, never touches package files, and its temporary directory is removed even when
-generation fails. `--verbose` lists the changed and stale files and shows the first diff.
-Without `--frontend-folder` only the OpenAPI artifact is checked.
+Any difference is reported as `[FAIL] TypeScript declarations are outdated` (with the
+number of changed and stale files) or `[FAIL] TypeScript declarations are missing`, a hint
+to regenerate is printed and the command exits with status 1. Check mode never writes into
+the repository, never publishes to the site, never creates output directories, never
+touches package files, and its temporary directory is removed even when generation fails.
+`--verbose` lists the changed and stale files and shows the first diff. Without
+`--frontend-folder` there is no committed artifact to compare, so the document is
+generated and validated and the declarations are skipped.
 
 ## Breaking-change detection with oasdiff
 
-`compare-api-contract` regenerates the specification into a temporary file and compares it
-with the **committed** baseline:
+`compare-api-contract` compares the working tree with the contract of a **git revision**:
 
 ```bash
 bench --site dev.localhost compare-api-contract \
   --app ucm \
   --api-folder ucm/api \
-  --baseline openapi/openapi.json \
+  --revision HEAD \
   --fail-on ERR
 ```
 
-Both paths are read from the app root (`apps/ucm/`), so the default baseline is the
-committed `apps/ucm/openapi/openapi.json`.
+The baseline is not a committed file. The command exports the application from git at
+`--revision` (default `HEAD`, or any branch, tag or commit such as `origin/develop`) into a
+temporary directory, generates the specification of the API folder there, generates the
+specification of the working tree, writes both documents to temporary files and runs
+oasdiff on them. The temporary directory is always removed: nothing is written into the
+repository, nothing is committed and the working tree is never modified, so it is equally
+safe to compare uncommitted changes with `HEAD` or a pull request with its target branch.
+The application has to be a git checkout, and the revision has to exist locally: in CI,
+fetch the target branch before comparing with it.
 
 It runs `oasdiff breaking <baseline> <current> --fail-on <ERR|WARN>` and exits with status
 1 when oasdiff reports a change at or above that level: removed endpoints, removed or
 newly required parameters, removed response properties, incompatible type changes and the
 other checks oasdiff defines. `--fail-on WARN` also fails on changes oasdiff cannot
-confirm from the specification alone. The comparison is always against the committed
-baseline, never against a previous temporary file, and it stays separate from ordinary
-generation.
+confirm from the specification alone. The comparison is always against the revision's
+contract, never against an artifact produced earlier in the same run, and it stays
+separate from ordinary generation.
 
 The binary is looked up in this order: `--oasdiff PATH`, `$OASDIFF_BIN`, `PATH`, then the
 usual install locations (`$GOBIN`, `<bench>/.tools`, `<bench>/env/bin`, `~/go/bin`,
@@ -386,12 +389,13 @@ change is needed.
 validation:
 
 - **Pull request validation** — `generate-api-contract --check` proves the committed
-  OpenAPI and TypeScript files match the code, `compare-api-contract` fails the build on a
-  breaking change, and `tsc --noEmit` type-checks the frontend against the generated
-  declarations. CI never regenerates and commits artifacts; developers do that.
+  TypeScript declarations match the code, `compare-api-contract` fails the build on a
+  breaking change against the target branch, and `tsc --noEmit` type-checks the frontend
+  against the generated declarations. CI never regenerates and commits artifacts;
+  developers do that.
 - **Integration validation** — an isolated bench (the project's own container setup, not a
-  new one) installs the apps, migrates a disposable site, generates into a temporary
-  directory and compares the result with the committed artifacts.
+  new one) installs the apps, migrates a disposable site, generates the declarations into
+  a temporary directory and compares the working tree with git history.
 
 This repository's own workflow (`.github/workflows/ci.yml`) also runs the command end to
 end against `frappe_api_contract/tests/fixtures/api`.
@@ -414,8 +418,8 @@ python -m unittest discover -s frappe_api_contract/tests -t .
 Covered: discovery and its boundaries, decorator metadata, import failures, duplicate
 modules, annotation conversion, OpenAPI structure and validation, TypeScript generation
 and package-manager detection, check mode (including "no file is modified"), the CLI
-options and prompts, and an end-to-end run that detects a changed contract and a breaking
-change.
+options and prompts, the git-history baseline used by `compare-api-contract`, and an
+end-to-end run that detects a changed contract and a breaking change.
 
 ## Known limitations
 

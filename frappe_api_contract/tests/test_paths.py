@@ -46,15 +46,6 @@ class AppResolutionTest(unittest.TestCase):
 		self.assertEqual(resolved.package, self.package.resolve())
 		self.assertEqual(resolved.root, self.root.resolve())
 
-	def test_output_folder_defaults_to_app_openapi(self) -> None:
-		self.assertEqual(
-			paths.resolve_output_folder(None, paths.resolve_app("demo_app")), self.root / "openapi"
-		)
-		self.assertEqual(
-			paths.resolve_openapi_file(paths.resolve_output_folder(None, paths.resolve_app("demo_app"))).name,
-			"openapi.json",
-		)
-
 
 class ApiFolderTest(unittest.TestCase):
 	def setUp(self) -> None:

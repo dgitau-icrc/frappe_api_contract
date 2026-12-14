@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shutil
+import sys
 import tempfile
 import types
 import unittest
@@ -8,6 +10,8 @@ from unittest import mock
 
 from frappe_api_contract.tests.support import (
 	ApiPackage,
+	git,
+	install_fake_oasdiff,
 	install_fake_openapi_typescript,
 	install_frappe_stub,
 	reset_frappe_stub,
@@ -20,6 +24,7 @@ try:
 	from frappe.utils.bench_helper import CliCtxObj
 
 	from frappe_api_contract.commands import commands
+	from frappe_api_contract.commands.compare import compare_api_contract
 	from frappe_api_contract.commands.generate import (
 		CommandError,
 		default_api_folder,
@@ -29,12 +34,24 @@ try:
 except ImportError:  # pragma: no cover - click is a Frappe dependency
 	CliRunner = None
 
+GIT = shutil.which("git")
+
 SAMPLE = '''
 import frappe
 
 
 @frappe.whitelist()
 def ping() -> str:
+	"""Ping."""
+	return "pong"
+'''
+
+BREAKING_SAMPLE = '''
+import frappe
+
+
+@frappe.whitelist()
+def ping(status: str) -> str:
 	"""Ping."""
 	return "pong"
 '''
@@ -70,15 +87,33 @@ class CommandTest(unittest.TestCase):
 		self._temporary.cleanup()
 
 	def invoke(self, **options):
+		return self.runner.invoke(
+			generate_api_contract,
+			self.arguments(options),
+			obj=CliCtxObj(["test_site"], False, False, False),
+		)
+
+	def invoke_compare(self, **options):
+		return self.runner.invoke(
+			compare_api_contract,
+			self.arguments(options),
+			obj=CliCtxObj(["test_site"], False, False, False),
+		)
+
+	@staticmethod
+	def arguments(options: dict) -> list[str]:
 		arguments = []
 		for name, value in options.items():
 			if value is True:
 				arguments.append(f"--{name.replace('_', '-')}")
 			elif value is not None:
 				arguments.extend([f"--{name.replace('_', '-')}", str(value)])
-		return self.runner.invoke(
-			generate_api_contract, arguments, obj=CliCtxObj(["test_site"], False, False, False)
-		)
+		return arguments
+
+	def commit(self) -> None:
+		git(self.package.root, "init", "--quiet")
+		git(self.package.root, "add", ".")
+		git(self.package.root, "commit", "--quiet", "-m", "baseline")
 
 	def test_commands_are_registered(self) -> None:
 		self.assertEqual(
@@ -110,11 +145,12 @@ class CommandTest(unittest.TestCase):
 
 		prompt.assert_called_once()
 
-	def test_generates_the_openapi_file_by_default(self) -> None:
+	def test_saves_the_contract_on_the_site_only(self) -> None:
 		result = self.invoke(app=self.package.app, api_folder=self.package.api_folder)
 
 		self.assertEqual(result.exit_code, 0, result.output)
-		self.assertTrue((self.package.root / "openapi" / "openapi.json").is_file())
+		self.assertTrue((Path(self.site_path("openapi")) / f"{self.package.app}.json").is_file())
+		self.assertFalse((self.package.root / "openapi").exists())
 
 	def test_publishes_the_contract_to_the_site(self) -> None:
 		result = self.invoke(app=self.package.app, api_folder=self.package.api_folder)
@@ -130,7 +166,7 @@ class CommandTest(unittest.TestCase):
 
 		self.assertEqual(result.exit_code, 0, result.output)
 		self.assertIn("will not be published", result.output)
-		self.assertTrue((self.package.root / "openapi" / "openapi.json").is_file())
+		self.assertFalse((self.package.root / "openapi").exists())
 
 	def test_frontend_defaults_to_the_app_frontend_folder(self) -> None:
 		frontend = self.package.root / "frontend"
@@ -149,19 +185,58 @@ class CommandTest(unittest.TestCase):
 		result = self.invoke(app=self.package.app, api_folder=f"{self.package.package.name}/api")
 
 		self.assertEqual(result.exit_code, 0, result.output)
-		self.assertTrue((self.package.root / "openapi" / "openapi.json").is_file())
+		self.assertTrue((Path(self.site_path("openapi")) / f"{self.package.app}.json").is_file())
 
-	def test_check_mode_returns_success_for_current_artifacts(self) -> None:
-		self.invoke(app=self.package.app, api_folder=self.package.api_folder)
+	def test_check_mode_passes_for_the_current_api(self) -> None:
 		result = self.invoke(app=self.package.app, api_folder=self.package.api_folder, check=True)
 
 		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("[PASS] OpenAPI validation", result.output)
+		self.assertIn("[SKIP] TypeScript declarations", result.output)
 
-	def test_check_mode_returns_failure_for_outdated_artifacts(self) -> None:
-		result = self.invoke(app=self.package.app, api_folder=self.package.api_folder, check=True)
+	def test_check_mode_reports_missing_declarations(self) -> None:
+		frontend = self.package.root / "frontend"
+		frontend.mkdir()
+		tools = Path(self._temporary.name) / "tools"
+		install_fake_openapi_typescript(tools)
+
+		with mock.patch("frappe_api_contract.generator.typescript.tool_root", return_value=tools):
+			result = self.invoke(app=self.package.app, api_folder=self.package.api_folder, check=True)
 
 		self.assertEqual(result.exit_code, 1, result.output)
-		self.assertIn("[FAIL] OpenAPI specification is missing", result.output)
+		self.assertIn("[FAIL] TypeScript declarations are missing", result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_passes_when_the_revision_matches(self) -> None:
+		self.commit()
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			revision="HEAD",
+			oasdiff=binary,
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_reports_a_breaking_change_against_git_head(self) -> None:
+		self.commit()
+		(self.package.api_folder / "sample.py").write_text(BREAKING_SAMPLE, encoding="utf-8")
+		sys.modules.pop("demo_app.api.sample", None)
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+		)
+
+		self.assertEqual(result.exit_code, 1, result.output)
+		self.assertIn("new-required-request-parameter status", result.output)
+		self.assertIn("Breaking API changes detected against 'HEAD'", result.output)
 
 	def test_unknown_app_is_a_command_error(self) -> None:
 		result = self.invoke(app="missing_app", api_folder=self.package.api_folder)

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import io
+import json
+import os
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -50,7 +53,6 @@ class CheckModeTest(unittest.TestCase):
 		self.addCleanup(self._tools.stop)
 		self.frontend = self.root / "frontend"
 		self.frontend.mkdir()
-		self.openapi_file = self.root / "openapi" / "openapi.json"
 		self.site_spec_file = self.root / "sites" / "demo.localhost" / "openapi" / "demo_app.json"
 		self.typescript_folder = self.frontend / "src" / "types" / "api"
 		self.typescript_file = self.typescript_folder / "sample.ts"
@@ -63,7 +65,6 @@ class CheckModeTest(unittest.TestCase):
 		return ContractRequest(
 			app=self.package.app,
 			api_folder=self.package.api_folder,
-			openapi_file=self.openapi_file,
 			site_spec_file=self.site_spec_file,
 			frontend=self.frontend if frontend else None,
 			typescript_folder=self.typescript_folder if frontend else None,
@@ -84,20 +85,20 @@ class CheckModeTest(unittest.TestCase):
 			code = run(self.request(check=True, frontend=frontend))
 		return code, output.getvalue()
 
-	def test_generation_writes_both_artifacts(self) -> None:
+	def test_generation_writes_the_site_copy_and_the_declarations(self) -> None:
 		self.generate()
-		self.assertTrue(self.openapi_file.is_file())
+		self.assertTrue(self.site_spec_file.is_file())
+		self.assertFalse((self.root / "openapi" / "openapi.json").exists())
 		self.assertTrue(self.typescript_file.is_file())
 
-	def test_generation_publishes_a_copy_to_the_site(self) -> None:
+	def test_generation_publishes_the_specification_to_the_site(self) -> None:
 		output = io.StringIO()
 		with redirect_stdout(output):
 			code = run(self.request(check=False))
 
 		self.assertEqual(code, 0)
-		self.assertEqual(
-			self.site_spec_file.read_text(encoding="utf-8"), self.openapi_file.read_text(encoding="utf-8")
-		)
+		document = json.loads(self.site_spec_file.read_text(encoding="utf-8"))
+		self.assertIn("/api/method/demo_app.api.sample.list_items", document["paths"])
 		self.assertIn("Published to this site", output.getvalue())
 
 	def test_check_mode_does_not_publish_to_the_site(self) -> None:
@@ -115,17 +116,6 @@ class CheckModeTest(unittest.TestCase):
 		self.assertIn("[PASS] OpenAPI validation", output)
 		self.assertIn("[PASS] TypeScript declarations are up to date", output)
 		self.assertIn("Contract validation successful.", output)
-
-	def test_outdated_openapi_fails_without_writing(self) -> None:
-		self.generate()
-		self.openapi_file.write_text('{"openapi": "3.0.3"}\n', encoding="utf-8")
-
-		code, output = self.check()
-
-		self.assertEqual(code, 1)
-		self.assertIn("[FAIL] OpenAPI specification is outdated", output)
-		self.assertIn("Run generate-api-contract without --check", output)
-		self.assertEqual(self.openapi_file.read_text(encoding="utf-8"), '{"openapi": "3.0.3"}\n')
 
 	def test_outdated_typescript_fails(self) -> None:
 		self.generate()
@@ -151,21 +141,21 @@ class CheckModeTest(unittest.TestCase):
 		self.assertTrue(self.typescript_file.is_file())
 		self.assertTrue((self.typescript_folder / "index.ts").is_file())
 
-	def test_missing_artifacts_fail(self) -> None:
+	def test_missing_declarations_fail(self) -> None:
 		code, output = self.check()
 
 		self.assertEqual(code, 1)
-		self.assertIn("[FAIL] OpenAPI specification is missing", output)
 		self.assertIn("[FAIL] TypeScript declarations are missing", output)
-		self.assertFalse(self.openapi_file.exists())
+		self.assertIn("Run generate-api-contract without --check", output)
 		self.assertFalse(self.typescript_folder.exists())
+		self.assertFalse(self.site_spec_file.exists())
 
-	def test_check_only_covers_openapi_without_a_frontend(self) -> None:
-		self.generate()
+	def test_check_without_a_frontend_skips_the_declarations(self) -> None:
 		code, output = self.check(frontend=False)
 
 		self.assertEqual(code, 0)
-		self.assertNotIn("TypeScript", output)
+		self.assertIn("[PASS] OpenAPI validation", output)
+		self.assertIn("[SKIP] TypeScript declarations", output)
 
 	def test_check_leaves_the_repository_untouched(self) -> None:
 		self.generate()

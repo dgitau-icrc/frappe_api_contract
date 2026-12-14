@@ -116,14 +116,15 @@ jobs:
             --app frappe_api_contract \
             --api-folder frappe_api_contract/tests/fixtures/api \
             --frontend-folder /tmp/contract-frontend \
-            --output-folder /tmp/api-contract \
             --verbose
           python - <<'PY'
           import json
           import pathlib
           import sys
 
-          spec = json.loads(pathlib.Path("/tmp/api-contract/openapi.json").read_text())
+          spec = json.loads(
+              pathlib.Path("sites/test_site/openapi/frappe_api_contract.json").read_text()
+          )
           expected = "/api/method/frappe_api_contract.tests.fixtures.api.sample.create_item"
           if expected not in spec["paths"]:
               sys.exit(f"missing endpoint {expected}")
