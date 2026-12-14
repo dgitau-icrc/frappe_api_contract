@@ -144,7 +144,7 @@ Notes:
 - `yarn install` in `apps/frappe_api_contract` installs the `openapi-typescript` the
   generator runs. The frontend only needs its own dependencies for `tsc`.
 - `--check` fails when `openapi/openapi.json` or the declarations in
-  `src/generated/api/` differ from what the current code produces: the "did you forget to
+  `src/types/api/` differ from what the current code produces: the "did you forget to
   regenerate?" guard.
 - `compare-api-contract` reads the committed baseline from `<app>/openapi/openapi.json`;
   pass `--baseline` if the contract lives elsewhere.

@@ -43,7 +43,7 @@ class CommandError(click.ClickException):
 @click.option(
 	"--frontend-output",
 	help="Folder, relative to the frontend folder, that receives one .ts file per API module. "
-	"Defaults to src/generated/api.",
+	"Defaults to src/types/api.",
 )
 @click.option(
 	"--check", is_flag=True, help="Report whether generated artifacts are up to date without writing files."

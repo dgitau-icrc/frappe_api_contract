@@ -11,7 +11,7 @@ from frappe_api_contract.exceptions import ContractError
 
 OPENAPI_FILENAME = "openapi.json"
 DEFAULT_FRONTEND_FOLDER = "frontend"
-DEFAULT_FRONTEND_OUTPUT = Path("src/generated/api")
+DEFAULT_FRONTEND_OUTPUT = Path("src/types/api")
 DEFAULT_OPENAPI_OUTPUT = "openapi"
 
 

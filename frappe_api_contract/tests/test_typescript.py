@@ -73,7 +73,7 @@ class GenerationTest(unittest.TestCase):
 		self._temporary = tempfile.TemporaryDirectory(prefix="fac-ts-")
 		self.root = Path(self._temporary.name)
 		self.tools = self.root / "tools"
-		self.output = self.root / "frontend" / "src" / "generated" / "api"
+		self.output = self.root / "frontend" / "src" / "types" / "api"
 
 	def tearDown(self) -> None:
 		self._temporary.cleanup()

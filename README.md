@@ -24,7 +24,7 @@ openapi/openapi.json   <- validated, deterministic, committed
 openapi-typescript (installed in frappe_api_contract with yarn)
         |
         v
-frontend/src/generated/api/
+frontend/src/types/api/
 ├── index.ts            one namespace per module
 ├── user_access.ts      one file per API module, mirroring the api folder
 └── reports/monthly.ts
@@ -66,33 +66,36 @@ result where you point it.
 | Argument            | Required | Description                                                                           |
 | ------------------- | -------- | ------------------------------------------------------------------------------------- |
 | `--app`             | yes      | Installed Frappe application to document.                                             |
-| `--api-folder`      | yes      | The only directory scanned for API modules, from the app root.                        |
-| `--frontend-folder` | no       | Folder that receives the declarations, from the app root. Default `<app>/frontend`.    |
+| `--api-folder`      | yes      | The only directory scanned for API modules, from the app root (e.g. `ucm/api`).        |
+| `--frontend-folder` | no       | Folder that receives the declarations, from the app root (e.g. `prot`). Default `<app>/frontend`. |
 | `--output-folder`   | no       | Where `openapi.json` is written, from the app root. Default `openapi`.                 |
-| `--frontend-output` | no       | Folder, relative to the frontend folder, that receives one `.ts` file per API module. Default `src/generated/api`. |
+| `--frontend-output` | no       | Folder, relative to the frontend folder, that receives one `.ts` file per API module. Default `src/types/api`. |
 | `--check`           | no       | Compare against the committed artifacts instead of writing.                           |
 | `--verbose`         | no       | Print discovery and generation diagnostics.                                           |
 
-**Paths are relative to the selected application's root** (`apps/<app>/`), not to the
-bench:
+**Every path is read from the selected application's root** (`apps/<app>/`), never from
+the bench. An absolute path is used exactly as it is. For `--app ucm` (root `apps/ucm/`):
 
-| You pass                                         | Resolved to                                    |
-| ------------------------------------------------ | ---------------------------------------------- |
-| `--api-folder my_app/api`                        | `apps/my_app/my_app/api`                       |
-| `--frontend-folder frontend`                     | `apps/my_app/frontend`                         |
-| `--frontend-folder` (omitted)                    | `apps/my_app/frontend`, if it exists           |
-| `--frontend-folder /home/me/web`                 | `/home/me/web`, outside the app                |
-| `--output-folder doc/api`                        | `apps/my_app/doc/api`                          |
+| You pass                           | Resolved to                                    |
+| ---------------------------------- | ---------------------------------------------- |
+| `--api-folder ucm/api`             | `apps/ucm/ucm/api`                             |
+| `--api-folder` (omitted, terminal) | suggests `ucm/api`                             |
+| `--frontend-folder prot`           | `apps/ucm/prot`                                |
+| `--frontend-folder` (omitted)      | `apps/ucm/frontend`, if it exists              |
+| `--frontend-folder /home/me/web`   | `/home/me/web`, outside the app                |
+| `--output-folder docs/api`         | `apps/ucm/docs/api`                            |
 
-An absolute path is always used as it is, so a frontend, a documentation folder or an API
-package that lives elsewhere still works. The API folder itself has to stay inside the
-app's Python package, because that is what makes the dotted import paths resolvable; a
+A path inside the app is therefore passed from its base: `prot`, `frontend` or `ucm/api`,
+never `apps/ucm/prot` or `apps/ucm/ucm/api`, which would be read as `apps/ucm/apps/ucm/...`.
+An absolute path still points anywhere on disk, so a frontend, a documentation folder or an
+API package that lives elsewhere keeps working. The API folder itself has to stay inside
+the app's Python package, because that is what makes the dotted import paths resolvable; a
 frontend folder can be anywhere.
 
 When `--app` or `--api-folder` is omitted in an interactive terminal, the command asks for
 it, suggesting `<package>/api` for the API folder. In CI, where stdin is not a terminal, a
 missing option is a usage error and the command exits with status 2. When no
-`<app>/frontend` exists and no `--frontend-folder` is given, only the OpenAPI document is
+`apps/<app>/frontend` exists and no `--frontend-folder` is given, only the OpenAPI document is
 generated.
 
 Exit codes: `0` success, `1` contract check failed or breaking change detected,
@@ -106,7 +109,7 @@ without touching the working tree.
 | Argument       | Required | Description                                                     |
 | -------------- | -------- | --------------------------------------------------------------- |
 | `--app`        | yes      | Installed Frappe application to document.                       |
-| `--api-folder` | yes      | Directory scanned for API modules, from the app root.           |
+| `--api-folder` | yes      | Directory scanned for API modules, from the app root (e.g. `ucm/api`). |
 | `--baseline`   | no       | Committed specification, from the app root. Default `openapi/openapi.json`. |
 | `--fail-on`    | no       | `ERR` (default) or `WARN`.                                      |
 | `--oasdiff`    | no       | Path to the oasdiff binary. Defaults to `$OASDIFF_BIN`, then PATH. |
@@ -114,83 +117,58 @@ without touching the working tree.
 
 ## Examples
 
-The defaults are relative to the selected app, so most projects need only the app and the
-API folder. A `frontend/` folder inside the app is picked up automatically:
+A frontend folder inside the app is passed from the app root — `prot` here means
+`apps/ucm/prot` — so one command documents the backend and writes the frontend
+declarations:
 
 ```bash
 bench --site dev.localhost generate-api-contract \
   --app ucm \
-  --api-folder ucm/api
+  --api-folder ucm/api \
+  --frontend-folder prot
 ```
+
+- `--app ucm` selects the installed application. Every other path is read from its root,
+  `apps/ucm/`, never from the bench: `--api-folder ucm/api` is `apps/ucm/ucm/api` and
+  `--frontend-folder prot` is `apps/ucm/prot`. Paths are passed from the app base
+  (`prot`), never prefixed with it (`apps/ucm/prot`).
+- `--api-folder ucm/api` is the only folder scanned and has to stay inside the Python
+  package `apps/ucm/ucm/`. Omit it at a terminal and the command suggests `ucm/api`.
+- `--frontend-folder prot` receives the declarations. Omit it and the command uses
+  `apps/ucm/frontend`; when neither exists only the OpenAPI document is generated. A
+  frontend in another repository is passed as an absolute path, for example
+  `/home/me/work/ucm_frontend`, which is used as it is.
+- `--output-folder` defaults to `openapi`, so the specification is written to
+  `apps/ucm/openapi/openapi.json`. `--frontend-output` defaults to `src/types/api`,
+  always relative to the frontend folder, so the declarations land in
+  `apps/ucm/prot/src/types/api`. Another folder such as `src/client/api` is accepted
+  when the frontend expects them elsewhere: it is a folder, not a `.ts` file, and it
+  cannot escape the frontend folder.
+
+The command writes the specification and one declaration file per API module, keeping the
+api folder layout:
 
 ```
 apps/ucm/
 ├── ucm/
 │   └── api/                     user_access.py, reports/monthly.py, ...
-├── frontend/
+├── prot/
 │   └── src/
-│       └── generated/
-│           └── api/             the same layout as the api folder
+│       └── types/
+│           └── api/             one file per module, same layout as the api folder
 │               ├── __init__.ts  endpoints defined in api/__init__.py, when present
 │               ├── index.ts     one namespace per module
 │               ├── reports/
 │               │   └── monthly.ts
 │               └── user_access.ts
 └── openapi/
-    └── openapi.json
+    └── openapi.json             committed, the source of truth
 ```
 
-Frontend somewhere else — a separate project, not a Frappe app. An absolute path leaves
-the app entirely:
-
-```bash
-bench --site dev.localhost generate-api-contract \
-  --app ucm \
-  --api-folder ucm/api \
-  --frontend-folder /home/me/work/ucm_frontend
-```
-
-Backend documentation only (an app without a `frontend/` folder, or with
-`--frontend-folder` pointing nowhere it should write):
-
-```bash
-bench --site dev.localhost generate-api-contract \
-  --app ucm \
-  --api-folder ucm/api
-```
-
-Custom output locations — both are relative to the app root unless absolute;
-`--frontend-output` is always relative to the frontend folder:
-
-```bash
-bench --site dev.localhost generate-api-contract \
-  --app ucm \
-  --api-folder ucm/api \
-  --frontend-folder frontend \
-  --output-folder docs/api \
-  --frontend-output src/types/api
-```
-
-`--frontend-output src/types/api` writes the module tree into `src/types/api/`. It is a
-folder, not a file: one `.ts` file is generated per API module, plus `index.ts`. A path
-that escapes the frontend folder, or that names a `.ts` file, is rejected.
-
-Check whether the committed artifacts are current:
-
-```bash
-bench --site dev.localhost generate-api-contract \
-  --app ucm \
-  --api-folder ucm/api \
-  --check
-```
-
-Detect breaking changes against the committed baseline:
-
-```bash
-bench --site dev.localhost compare-api-contract \
-  --app ucm \
-  --api-folder ucm/api
-```
+The same command with `--check` compares the committed files against the current code
+instead of writing them, and `compare-api-contract` with the same `--app` and
+`--api-folder` checks the regenerated specification against `openapi/openapi.json` for
+breaking changes.
 
 ## Swagger at `/swagger`
 
@@ -309,10 +287,10 @@ module:
 
 | Python | TypeScript |
 | --- | --- |
-| `ucm/api/user_access.py` | `src/generated/api/user_access.ts` |
-| `ucm/api/reports/monthly.py` | `src/generated/api/reports/monthly.ts` |
-| `ucm/api/__init__.py` | `src/generated/api/__init__.ts` |
-| — | `src/generated/api/index.ts` |
+| `ucm/api/user_access.py` | `src/types/api/user_access.ts` |
+| `ucm/api/reports/monthly.py` | `src/types/api/reports/monthly.ts` |
+| `ucm/api/__init__.py` | `src/types/api/__init__.ts` |
+| — | `src/types/api/index.ts` |
 
 * The module name is taken from the endpoint, so the split follows `--api-folder` exactly;
   a module with no whitelisted function produces no file, a nested package keeps its
@@ -324,7 +302,7 @@ module:
   everything without name clashes:
 
   ```ts
-  import type { user_access, reports_monthly } from "@/generated/api";
+  import type { user_access, reports_monthly } from "@/types/api";
 
   type Paths = user_access.paths;                  // this module only
   type Search = reports_monthly.operations["ucm_api_reports_monthly_get_get"];
@@ -345,7 +323,7 @@ API contract check
 [PASS] OpenAPI generation
 [PASS] OpenAPI validation
 [PASS] OpenAPI specification is up to date: apps/my_app/openapi/openapi.json
-[PASS] TypeScript declarations are up to date: apps/my_frontend/src/generated/api (14 file(s))
+[PASS] TypeScript declarations are up to date: apps/my_frontend/src/types/api (14 file(s))
 
 Contract validation successful.
 ```
@@ -365,10 +343,13 @@ with the **committed** baseline:
 ```bash
 bench --site dev.localhost compare-api-contract \
   --app ucm \
-  --api-folder apps/ucm/ucm/api \
-  --baseline apps/ucm/openapi/openapi.json \
+  --api-folder ucm/api \
+  --baseline openapi/openapi.json \
   --fail-on ERR
 ```
+
+Both paths are read from the app root (`apps/ucm/`), so the default baseline is the
+committed `apps/ucm/openapi/openapi.json`.
 
 It runs `oasdiff breaking <baseline> <current> --fail-on <ERR|WARN>` and exits with status
 1 when oasdiff reports a change at or above that level: removed endpoints, removed or

@@ -97,7 +97,7 @@ class EndToEndTest(unittest.TestCase):
 		self.frontend = self.root / "frontend"
 		self.frontend.mkdir()
 		self.openapi_file = self.root / "openapi" / "openapi.json"
-		self.typescript_folder = self.frontend / "src" / "generated" / "api"
+		self.typescript_folder = self.frontend / "src" / "types" / "api"
 
 	def tearDown(self) -> None:
 		self._package.__exit__(None, None, None)

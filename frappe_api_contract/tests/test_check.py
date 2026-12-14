@@ -52,7 +52,7 @@ class CheckModeTest(unittest.TestCase):
 		self.frontend.mkdir()
 		self.openapi_file = self.root / "openapi" / "openapi.json"
 		self.site_spec_file = self.root / "sites" / "demo.localhost" / "openapi" / "demo_app.json"
-		self.typescript_folder = self.frontend / "src" / "generated" / "api"
+		self.typescript_folder = self.frontend / "src" / "types" / "api"
 		self.typescript_file = self.typescript_folder / "sample.ts"
 
 	def tearDown(self) -> None:

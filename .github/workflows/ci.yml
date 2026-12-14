@@ -127,7 +127,7 @@ jobs:
           expected = "/api/method/frappe_api_contract.tests.fixtures.api.sample.create_item"
           if expected not in spec["paths"]:
               sys.exit(f"missing endpoint {expected}")
-          declarations = pathlib.Path("/tmp/contract-frontend/src/generated/api.d.ts")
+          declarations = pathlib.Path("/tmp/contract-frontend/src/types/api/sample.ts")
           if not declarations.is_file():
               sys.exit("missing TypeScript declarations")
           print(f"contract ok: {len(spec['paths'])} endpoint(s)")
