@@ -165,7 +165,9 @@ def _check_declarations(request: ContractRequest, specification: Specification) 
 		return False
 
 	with tempfile.TemporaryDirectory(prefix="frappe-api-contract-check-") as directory:
-		expected = generate_declarations(declarations(specification), Path(directory), console)
+		expected = generate_declarations(
+			declarations(specification), Path(directory), console, committed_dir=folder
+		)
 
 	if not folder.is_dir():
 		console.info(f"[FAIL] TypeScript declarations are missing: {_display(folder)}")

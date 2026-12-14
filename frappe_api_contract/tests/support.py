@@ -103,6 +103,22 @@ if __name__ == "__main__":
 '''
 
 
+FAKE_PRETTIER_SOURCE = '''#!/usr/bin/env python3
+"""Stand-in for prettier used by the test suite: reports the path it was asked to format."""
+import sys
+
+
+def main(argv):
+	path = argv[argv.index("--stdin-filepath") + 1]
+	text = sys.stdin.read()
+	sys.stdout.write("// formatted as " + path + "\\n" + text)
+
+
+if __name__ == "__main__":
+	main(sys.argv[1:])
+'''
+
+
 def install_fake_oasdiff(directory: Path) -> Path:
 	directory.mkdir(parents=True, exist_ok=True)
 	script = directory / "oasdiff"
@@ -266,5 +282,13 @@ def install_fake_openapi_typescript(frontend: Path) -> Path:
 	script = frontend / "node_modules" / ".bin" / "openapi-typescript"
 	script.parent.mkdir(parents=True, exist_ok=True)
 	script.write_text(FAKE_CLI_SOURCE, encoding="utf-8")
+	script.chmod(0o755)
+	return script
+
+
+def install_fake_prettier(frontend: Path) -> Path:
+	script = frontend / "node_modules" / ".bin" / "prettier"
+	script.parent.mkdir(parents=True, exist_ok=True)
+	script.write_text(FAKE_PRETTIER_SOURCE, encoding="utf-8")
 	script.chmod(0o755)
 	return script

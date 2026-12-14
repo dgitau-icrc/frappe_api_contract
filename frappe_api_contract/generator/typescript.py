@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 from frappe_api_contract.exceptions import ContractError
@@ -12,6 +13,7 @@ from frappe_api_contract.utils.console import Console
 
 CLI_PATH = Path("node_modules") / ".bin" / "openapi-typescript"
 SCRIPT_PATH = Path("node_modules") / "openapi-typescript" / "bin" / "cli.js"
+PRETTIER_PATH = Path("node_modules") / ".bin" / "prettier"
 DECLARATION_SUFFIX = ".ts"
 INDEX_FILENAME = "index.ts"
 ROOT_MODULE_FILENAME = "__init__.ts"
@@ -46,9 +48,62 @@ def index_file(files: Iterable[Path]) -> tuple[Path, str]:
 	return Path(INDEX_FILENAME), "\n".join(lines) + "\n"
 
 
-def generate_declarations(documents: dict[Path, dict], output_dir: Path, console: Console) -> dict[Path, str]:
-	"""Write one declaration file per module document plus the index; return their contents."""
+@dataclass(frozen=True)
+class Formatter:
+	"""The prettier of the project that owns the declarations, with the folder it runs from."""
+
+	command: tuple[str, ...]
+	directory: Path
+
+	@classmethod
+	def find(cls, folder: Path) -> Formatter | None:
+		"""Walk up from `folder` to the node_modules of the project it belongs to."""
+		for directory in (folder, *folder.parents):
+			binary = directory / PRETTIER_PATH
+			if binary.is_file():
+				return cls(command=(str(binary),), directory=directory)
+		return None
+
+	def format(self, text: str, path: Path) -> str:
+		"""Format `text` as `path`, so prettier resolves the project's config as its hooks do."""
+		try:
+			result = subprocess.run(
+				[*self.command, "--stdin-filepath", str(path)],
+				input=text,
+				capture_output=True,
+				text=True,
+				encoding="utf-8",
+				cwd=self.directory,
+				check=False,
+			)
+		except OSError as exc:
+			raise ContractError(f"Failed to run prettier: {exc}") from exc
+
+		if result.returncode != 0:
+			report = (result.stderr or result.stdout).strip()
+			raise ContractError(f"prettier failed for {path.name} (exit {result.returncode}):\n{report}")
+		return result.stdout
+
+
+def generate_declarations(
+	documents: dict[Path, dict],
+	output_dir: Path,
+	console: Console,
+	committed_dir: Path | None = None,
+) -> dict[Path, str]:
+	"""Write one declaration file per module document plus the index; return their contents.
+
+	`committed_dir` is where the declarations live in the repository: check mode writes into a
+	temporary directory but still formats from there, so its files match a real run.
+	"""
 	texts: dict[Path, str] = {}
+	layout = committed_dir or output_dir
+	formatter = Formatter.find(layout)
+	if formatter is None:
+		console.warn(f"prettier was not found for {layout}; the declarations are not formatted")
+	else:
+		console.detail(f"Formatting the declarations with {formatter.command[0]}")
+
 	console.detail(f"Generating {len(documents)} declaration file(s) in {output_dir}")
 
 	with tempfile.TemporaryDirectory(prefix="frappe-api-contract-specs-") as directory:
@@ -61,12 +116,19 @@ def generate_declarations(documents: dict[Path, dict], output_dir: Path, console
 			target = output_dir / relative
 			target.parent.mkdir(parents=True, exist_ok=True)
 			_run(spec_file, target)
-			texts[relative] = target.read_text(encoding="utf-8")
+			text = _format(formatter, target.read_text(encoding="utf-8"), layout / relative)
+			target.write_text(text, encoding="utf-8")
+			texts[relative] = text
 
 	index_path, index_text = index_file(texts)
+	index_text = _format(formatter, index_text, layout / index_path)
 	(output_dir / index_path).write_text(index_text, encoding="utf-8")
 	texts[index_path] = index_text
 	return texts
+
+
+def _format(formatter: Formatter | None, text: str, path: Path) -> str:
+	return text if formatter is None else formatter.format(text, path)
 
 
 def _run(spec_file: Path, target: Path) -> None:

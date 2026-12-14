@@ -14,6 +14,7 @@ from frappe_api_contract.generator.pipeline import ContractRequest, run
 from frappe_api_contract.tests.support import (
 	ApiPackage,
 	install_fake_openapi_typescript,
+	install_fake_prettier,
 	install_frappe_stub,
 	reset_frappe_stub,
 )
@@ -116,6 +117,20 @@ class CheckModeTest(unittest.TestCase):
 		self.assertIn("[PASS] OpenAPI validation", output)
 		self.assertIn("[PASS] TypeScript declarations are up to date", output)
 		self.assertIn("Contract validation successful.", output)
+
+	def test_formatted_declarations_pass_the_check(self) -> None:
+		install_fake_prettier(self.frontend)
+		self.generate()
+
+		code, output = self.check()
+
+		self.assertEqual(code, 0)
+		self.assertIn("[PASS] TypeScript declarations are up to date", output)
+		self.assertTrue(
+			self.typescript_file.read_text(encoding="utf-8").startswith(
+				f"// formatted as {self.typescript_file}\n"
+			)
+		)
 
 	def test_outdated_typescript_fails(self) -> None:
 		self.generate()

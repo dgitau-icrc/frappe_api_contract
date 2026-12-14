@@ -24,6 +24,9 @@ sites/<site>/openapi/<app>.json   <- validated, deterministic, published for /sw
 openapi-typescript (installed in frappe_api_contract with yarn)
         |
         v
+prettier           (the frontend's own, its config and plugins)
+        |
+        v
 frontend/src/types/api/            <- committed with the frontend
 ├── index.ts            one namespace per module
 ├── user_access.ts      one file per API module, mirroring the api folder
@@ -53,12 +56,15 @@ standard library, and it owns the Node tooling it needs. Run `yarn install` once
 | Frappe framework     | everything                                                                     | the bench                                           |
 | `openapi-typescript` | TypeScript declarations                                                        | **this app**, installed with yarn                   |
 | Node.js (`node`)     | running the bundled `openapi-typescript`                                       | the bench image / development container             |
+| `prettier`           | formatting the declarations like the frontend repository does                  | the frontend folder's own installation              |
 | `oasdiff` (>= 1.1)   | breaking-change detection                                                      | `<bench>/.tools`, `go install`, a release binary, or `--oasdiff PATH` |
 | Swagger UI assets    | the `/swagger` page                                                            | `yarn build:swagger` copies them into `public/dist` |
 
 `frappe_api_contract` never installs global packages and never edits another project's
-`package.json` or lockfile: it runs its own copy of `openapi-typescript` and writes the
-result where you point it.
+`package.json` or lockfile: it runs its own copy of `openapi-typescript`, formats the
+result with the prettier already installed in the frontend folder, and writes the result
+where you point it. Without a prettier next to the declarations they are written exactly as
+`openapi-typescript` emits them, and a warning says so.
 
 ## Commands
 
@@ -294,6 +300,13 @@ module:
 * Each file is produced by `openapi-typescript` from a per-module slice of the generated
   document: only that module's paths, and only the component schemas those paths reference
   (transitively). No file repeats the whole contract, and no `$ref` crosses files.
+* Every file (and `index.ts`) is then formatted with the prettier of the frontend folder —
+  its own `node_modules/.bin/prettier`, its `.prettierrc` and its plugins — so the committed
+  declarations are exactly what the frontend's `prettier --check` and pre-commit hook expect.
+  `--check` formats from the committed folder, so a verification run reproduces the same
+  output as a real one. Without a prettier in the frontend folder the files are written as
+  `openapi-typescript` emits them and a warning is printed; run the frontend's dependency
+  install first if its hooks format `src/types/api`.
 * `index.ts` re-exports every module under its own namespace, so a single import reaches
   everything without name clashes:
 
@@ -416,10 +429,11 @@ python -m unittest discover -s frappe_api_contract/tests -t .
 ```
 
 Covered: discovery and its boundaries, decorator metadata, import failures, duplicate
-modules, annotation conversion, OpenAPI structure and validation, TypeScript generation
-and package-manager detection, check mode (including "no file is modified"), the CLI
-options and prompts, the git-history baseline used by `compare-api-contract`, and an
-end-to-end run that detects a changed contract and a breaking change.
+modules, annotation conversion, OpenAPI structure and validation, TypeScript generation,
+prettier formatting and package-manager detection, check mode (including "no file is
+modified"), the CLI options and prompts, the git-history baseline used by
+`compare-api-contract`, and an end-to-end run that detects a changed contract and a
+breaking change.
 
 ## Known limitations
 

@@ -112,6 +112,10 @@ jobs:
           curl -sSfL https://raw.githubusercontent.com/oasdiff/oasdiff/main/install.sh \
             | sh -s -- -b /usr/local/bin v1.11.7
 
+      - name: Install frontend dependencies
+        working-directory: ../ucm_frontend
+        run: pnpm install --frozen-lockfile
+
       - name: Generated artifacts are up to date
         working-directory: ~/frappe-bench
         run: |
@@ -132,9 +136,7 @@ jobs:
 
       - name: Frontend type check
         working-directory: ../ucm_frontend
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm exec tsc --noEmit
+        run: pnpm exec tsc --noEmit
 ```
 
 Notes:
@@ -144,7 +146,9 @@ Notes:
   frontend lives outside that app; an omitted `--frontend-folder` would use
   `apps/ucm/frontend`.
 - `yarn install` in `apps/frappe_api_contract` installs the `openapi-typescript` the
-  generator runs. The frontend only needs its own dependencies for `tsc`.
+  generator runs. The frontend dependencies are installed before the check because the
+  declarations are formatted with the frontend's own prettier and its config: `--check`
+  then reproduces exactly the files the frontend's hooks accept.
 - The specification is published to the site, not committed; `--check` fails when the
   declarations in `src/types/api/` differ from what the current code produces: the "did
   you forget to regenerate?" guard.
