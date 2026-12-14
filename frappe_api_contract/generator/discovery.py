@@ -75,7 +75,7 @@ def discover_endpoints(api_folder: Path, app: str, console: Console) -> list[Api
 
 
 def _scan_folder(api_folder: Path, app: str, console: Console) -> dict[str, tuple[Path, list[_Candidate]]]:
-	prefix = _module_prefix(api_folder, app)
+	prefix = api_module_prefix(api_folder, app)
 	found: dict[str, tuple[Path, list[_Candidate]]] = {}
 
 	for path in sorted(api_folder.rglob("*.py")):
@@ -105,7 +105,8 @@ def _scan_folder(api_folder: Path, app: str, console: Console) -> dict[str, tupl
 	return found
 
 
-def _module_prefix(api_folder: Path, app: str) -> str:
+def api_module_prefix(api_folder: Path, app: str) -> str:
+	"""The dotted module the API folder itself maps to, e.g. ``ucm.api``."""
 	parts: list[str] = []
 	current = api_folder
 	while (current / "__init__.py").is_file() and current.parent != current:

@@ -10,9 +10,8 @@ import frappe.utils
 from frappe_api_contract.exceptions import ContractError
 
 OPENAPI_FILENAME = "openapi.json"
-TYPESCRIPT_FILENAME = "api.d.ts"
 DEFAULT_FRONTEND_FOLDER = "frontend"
-DEFAULT_FRONTEND_OUTPUT = Path("src/generated")
+DEFAULT_FRONTEND_OUTPUT = Path("src/generated/api")
 DEFAULT_OPENAPI_OUTPUT = "openapi"
 
 
@@ -106,16 +105,21 @@ def resolve_openapi_file(output_folder: Path) -> Path:
 
 
 def resolve_frontend_output(frontend: Path, value: str | None) -> Path:
-	"""Resolve --frontend-output to a declaration file inside the frontend folder."""
+	"""Resolve --frontend-output to the folder that receives one declaration file per API module."""
 	if not value:
-		return (frontend / DEFAULT_FRONTEND_OUTPUT / TYPESCRIPT_FILENAME).resolve()
+		return (frontend / DEFAULT_FRONTEND_OUTPUT).resolve()
 
 	candidate = Path(value)
 	if candidate.is_absolute():
 		raise ContractError("--frontend-output must be relative to the frontend folder.")
+	if candidate.suffix == ".ts":
+		raise ContractError(
+			"--frontend-output is a folder: frappe_api_contract writes one .ts file per API module. "
+			f"Pass a directory such as {DEFAULT_FRONTEND_OUTPUT.as_posix()} instead of {value}."
+		)
 
 	target = (frontend / candidate).resolve()
 	if not target.is_relative_to(frontend):
 		raise ContractError(f"--frontend-output escapes the frontend folder: {value}")
 
-	return target if target.suffix else target / TYPESCRIPT_FILENAME
+	return target

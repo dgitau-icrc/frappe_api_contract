@@ -146,20 +146,24 @@ class FrontendPathTest(unittest.TestCase):
 		frontend.mkdir()
 		self.assertEqual(
 			paths.resolve_frontend_output(frontend, None),
-			frontend.resolve() / "src" / "generated" / "api.d.ts",
+			frontend.resolve() / "src" / "generated" / "api",
 		)
 
-	def test_custom_output_directory_and_file(self) -> None:
+	def test_custom_output_folder(self) -> None:
 		frontend = self.root / "frontend"
 		frontend.mkdir()
 		self.assertEqual(
 			paths.resolve_frontend_output(frontend, "src/types/api"),
-			frontend.resolve() / "src" / "types" / "api" / "api.d.ts",
+			frontend.resolve() / "src" / "types" / "api",
 		)
-		self.assertEqual(
-			paths.resolve_frontend_output(frontend, "src/types/api.d.ts"),
-			frontend.resolve() / "src" / "types" / "api.d.ts",
-		)
+
+	def test_a_single_file_target_is_rejected(self) -> None:
+		frontend = self.root / "frontend"
+		frontend.mkdir()
+		with self.assertRaises(ContractError) as raised:
+			paths.resolve_frontend_output(frontend, "src/types/api.d.ts")
+
+		self.assertIn("one .ts file per API module", str(raised.exception))
 
 	def test_output_cannot_escape_the_frontend_folder(self) -> None:
 		frontend = self.root / "frontend"

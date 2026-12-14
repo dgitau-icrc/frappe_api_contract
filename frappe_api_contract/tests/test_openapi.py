@@ -138,6 +138,63 @@ class StructureTest(unittest.TestCase):
 		self.assertNotIn("/tmp", first)
 
 
+class ModuleSplitTest(unittest.TestCase):
+	def endpoint(self, module: str, function: str, return_annotation=inspect.Parameter.empty) -> ApiEndpoint:
+		return ApiEndpoint(
+			module=module,
+			function=function,
+			http_methods=("GET",),
+			allow_guest=False,
+			summary=function,
+			description="",
+			parameters=(),
+			return_annotation=return_annotation,
+		)
+
+	def test_one_document_per_module(self) -> None:
+		result = build(
+			[
+				self.endpoint("demo_app.api.user_access", "search", Item),
+				self.endpoint("demo_app.api.user_access", "list"),
+				self.endpoint("demo_app.api.reports", "monthly"),
+			]
+		)
+
+		self.assertEqual(
+			[module.module for module in result.modules],
+			["demo_app.api.reports", "demo_app.api.user_access"],
+		)
+		user_access = next(module for module in result.modules if module.module == "demo_app.api.user_access")
+		self.assertEqual(
+			sorted(user_access.document["paths"]),
+			[
+				"/api/method/demo_app.api.user_access.list",
+				"/api/method/demo_app.api.user_access.search",
+			],
+		)
+
+	def test_module_documents_only_carry_reachable_schemas(self) -> None:
+		result = build(
+			[
+				self.endpoint("demo_app.api.items", "list", list[Item]),
+				self.endpoint("demo_app.api.other", "ping"),
+			]
+		)
+
+		items = next(module for module in result.modules if module.module == "demo_app.api.items")
+		other = next(module for module in result.modules if module.module == "demo_app.api.other")
+
+		self.assertEqual(sorted(items.document["components"]["schemas"]), ["FrappeError", "Item"])
+		self.assertEqual(sorted(other.document["components"]["schemas"]), ["FrappeError"])
+		validate_document(items.document)
+
+	def test_module_documents_share_the_app_info(self) -> None:
+		result = build([self.endpoint("demo_app.api.items", "list")])
+
+		self.assertEqual(result.modules[0].document["info"], result.document["info"])
+		self.assertEqual(result.modules[0].document["security"], result.document["security"])
+
+
 class ValidationTest(unittest.TestCase):
 	def test_dangling_reference_is_rejected(self) -> None:
 		doc = document([endpoint(return_annotation=Item)])

@@ -52,7 +52,8 @@ class CheckModeTest(unittest.TestCase):
 		self.frontend.mkdir()
 		self.openapi_file = self.root / "openapi" / "openapi.json"
 		self.site_spec_file = self.root / "sites" / "demo.localhost" / "openapi" / "demo_app.json"
-		self.typescript_file = self.frontend / "src" / "generated" / "api.d.ts"
+		self.typescript_folder = self.frontend / "src" / "generated" / "api"
+		self.typescript_file = self.typescript_folder / "sample.ts"
 
 	def tearDown(self) -> None:
 		self._package.__exit__(None, None, None)
@@ -65,7 +66,7 @@ class CheckModeTest(unittest.TestCase):
 			openapi_file=self.openapi_file,
 			site_spec_file=self.site_spec_file,
 			frontend=self.frontend if frontend else None,
-			typescript_file=self.typescript_file if frontend else None,
+			typescript_folder=self.typescript_folder if frontend else None,
 			check=check,
 			console=Console(),
 		)
@@ -136,6 +137,20 @@ class CheckModeTest(unittest.TestCase):
 		self.assertIn("[FAIL] TypeScript declarations are outdated", output)
 		self.assertEqual(self.typescript_file.read_text(encoding="utf-8"), "// stale\n")
 
+	def test_stale_declaration_of_a_removed_module_is_pruned(self) -> None:
+		self.generate()
+		orphan = self.typescript_folder / "gone.ts"
+		orphan.write_text("// orphan\n", encoding="utf-8")
+
+		code, output = self.check()
+		self.assertEqual(code, 1)
+		self.assertIn("[FAIL] TypeScript declarations are outdated", output)
+
+		self.generate()
+		self.assertFalse(orphan.exists())
+		self.assertTrue(self.typescript_file.is_file())
+		self.assertTrue((self.typescript_folder / "index.ts").is_file())
+
 	def test_missing_artifacts_fail(self) -> None:
 		code, output = self.check()
 
@@ -143,7 +158,7 @@ class CheckModeTest(unittest.TestCase):
 		self.assertIn("[FAIL] OpenAPI specification is missing", output)
 		self.assertIn("[FAIL] TypeScript declarations are missing", output)
 		self.assertFalse(self.openapi_file.exists())
-		self.assertFalse(self.typescript_file.parent.exists())
+		self.assertFalse(self.typescript_folder.exists())
 
 	def test_check_only_covers_openapi_without_a_frontend(self) -> None:
 		self.generate()

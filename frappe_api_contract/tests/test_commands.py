@@ -142,7 +142,8 @@ class CommandTest(unittest.TestCase):
 			result = self.invoke(app=self.package.app, api_folder=self.package.api_folder)
 
 		self.assertEqual(result.exit_code, 0, result.output)
-		self.assertTrue((frontend / "src" / "generated" / "api.d.ts").is_file())
+		self.assertTrue((frontend / "src" / "generated" / "api" / "sample.ts").is_file())
+		self.assertTrue((frontend / "src" / "generated" / "api" / "index.ts").is_file())
 
 	def test_relative_api_folder_is_taken_from_the_app_root(self) -> None:
 		result = self.invoke(app=self.package.app, api_folder=f"{self.package.package.name}/api")
@@ -168,10 +169,6 @@ class CommandTest(unittest.TestCase):
 		self.assertEqual(result.exit_code, 2, result.output)
 		self.assertIn("Unknown application", result.output)
 		self.assertIsInstance(result.exception, (CommandError, SystemExit))
-
-
-if __name__ == "__main__":
-	unittest.main()
 
 
 if __name__ == "__main__":

@@ -24,7 +24,10 @@ openapi/openapi.json   <- validated, deterministic, committed
 openapi-typescript (installed in frappe_api_contract with yarn)
         |
         v
-frontend/src/generated/api.d.ts
+frontend/src/generated/api/
+├── index.ts            one namespace per module
+├── user_access.ts      one file per API module, mirroring the api folder
+└── reports/monthly.ts
 ```
 
 The OpenAPI document is the single source of truth for the types: TypeScript is never
@@ -49,7 +52,7 @@ standard library, and it owns the Node tooling it needs. Run `yarn install` once
 | Frappe framework     | everything                                                                     | the bench                                           |
 | `openapi-typescript` | TypeScript declarations                                                        | **this app**, installed with yarn                   |
 | Node.js (`node`)     | running the bundled `openapi-typescript`                                       | the bench image / development container             |
-| `oasdiff` (>= 1.1)   | breaking-change detection                                                      | CI image, or `go install github.com/oasdiff/oasdiff@latest` |
+| `oasdiff` (>= 1.1)   | breaking-change detection                                                      | `<bench>/.tools`, `go install`, a release binary, or `--oasdiff PATH` |
 | Swagger UI assets    | the `/swagger` page                                                            | `yarn build:swagger` copies them into `public/dist` |
 
 `frappe_api_contract` never installs global packages and never edits another project's
@@ -64,9 +67,9 @@ result where you point it.
 | ------------------- | -------- | ------------------------------------------------------------------------------------- |
 | `--app`             | yes      | Installed Frappe application to document.                                             |
 | `--api-folder`      | yes      | The only directory scanned for API modules, from the app root.                        |
-| `--frontend-folder` | no       | Folder that receives `api.d.ts`, from the app root. Default `<app>/frontend`.          |
+| `--frontend-folder` | no       | Folder that receives the declarations, from the app root. Default `<app>/frontend`.    |
 | `--output-folder`   | no       | Where `openapi.json` is written, from the app root. Default `openapi`.                 |
-| `--frontend-output` | no       | Directory or file, relative to the frontend folder. Default `src/generated/api.d.ts`. |
+| `--frontend-output` | no       | Folder, relative to the frontend folder, that receives one `.ts` file per API module. Default `src/generated/api`. |
 | `--check`           | no       | Compare against the committed artifacts instead of writing.                           |
 | `--verbose`         | no       | Print discovery and generation diagnostics.                                           |
 
@@ -106,6 +109,7 @@ without touching the working tree.
 | `--api-folder` | yes      | Directory scanned for API modules, from the app root.           |
 | `--baseline`   | no       | Committed specification, from the app root. Default `openapi/openapi.json`. |
 | `--fail-on`    | no       | `ERR` (default) or `WARN`.                                      |
+| `--oasdiff`    | no       | Path to the oasdiff binary. Defaults to `$OASDIFF_BIN`, then PATH. |
 | `--verbose`    | no       | Print discovery and generation diagnostics.                     |
 
 ## Examples
@@ -122,11 +126,16 @@ bench --site dev.localhost generate-api-contract \
 ```
 apps/ucm/
 ├── ucm/
-│   └── api/
+│   └── api/                     user_access.py, reports/monthly.py, ...
 ├── frontend/
 │   └── src/
 │       └── generated/
-│           └── api.d.ts
+│           └── api/             the same layout as the api folder
+│               ├── __init__.ts  endpoints defined in api/__init__.py, when present
+│               ├── index.ts     one namespace per module
+│               ├── reports/
+│               │   └── monthly.ts
+│               └── user_access.ts
 └── openapi/
     └── openapi.json
 ```
@@ -162,9 +171,9 @@ bench --site dev.localhost generate-api-contract \
   --frontend-output src/types/api
 ```
 
-`--frontend-output src/types/api` writes `src/types/api/api.d.ts`;
-`--frontend-output src/types/api.d.ts` writes that file. Paths that escape the
-frontend folder are rejected.
+`--frontend-output src/types/api` writes the module tree into `src/types/api/`. It is a
+folder, not a file: one `.ts` file is generated per API module, plus `index.ts`. A path
+that escapes the frontend folder, or that names a `.ts` file, is rejected.
 
 Check whether the committed artifacts are current:
 
@@ -293,6 +302,38 @@ published.
 (`{}`) **plus a diagnostic**; nothing is silently turned into a string. Such annotations
 never abort generation, but they are always reported, and `--verbose` prints them.
 
+## TypeScript generation
+
+Each API module becomes its own declaration file, at the same relative path as its Python
+module:
+
+| Python | TypeScript |
+| --- | --- |
+| `ucm/api/user_access.py` | `src/generated/api/user_access.ts` |
+| `ucm/api/reports/monthly.py` | `src/generated/api/reports/monthly.ts` |
+| `ucm/api/__init__.py` | `src/generated/api/__init__.ts` |
+| — | `src/generated/api/index.ts` |
+
+* The module name is taken from the endpoint, so the split follows `--api-folder` exactly;
+  a module with no whitelisted function produces no file, a nested package keeps its
+  directory.
+* Each file is produced by `openapi-typescript` from a per-module slice of the generated
+  document: only that module's paths, and only the component schemas those paths reference
+  (transitively). No file repeats the whole contract, and no `$ref` crosses files.
+* `index.ts` re-exports every module under its own namespace, so a single import reaches
+  everything without name clashes:
+
+  ```ts
+  import type { user_access, reports_monthly } from "@/generated/api";
+
+  type Paths = user_access.paths;                  // this module only
+  type Search = reports_monthly.operations["ucm_api_reports_monthly_get_get"];
+  ```
+* The folder is generated output: files of modules that no longer exist are deleted, so an
+  orphan never lingers. Only `*.ts` files inside the configured folder are touched.
+* Everything is still driven by the OpenAPI document — the split is a slice of it, never a
+  second generator.
+
 ## Check mode
 
 `--check` runs the whole pipeline in memory and in a temporary directory:
@@ -304,16 +345,17 @@ API contract check
 [PASS] OpenAPI generation
 [PASS] OpenAPI validation
 [PASS] OpenAPI specification is up to date: apps/my_app/openapi/openapi.json
-[PASS] TypeScript declarations are up to date: apps/my_frontend/src/generated/api.d.ts
+[PASS] TypeScript declarations are up to date: apps/my_frontend/src/generated/api (14 file(s))
 
 Contract validation successful.
 ```
 
-Any difference is reported as `[FAIL] ... is outdated` or `[FAIL] ... is missing`, a hint
-to regenerate is printed and the command exits with status 1. Check mode never writes into
-the repository, never creates output directories, never touches package files, and its
-temporary directory is removed even when generation fails. `--verbose` adds a unified
-diff of the differences. Without `--frontend-folder` only the OpenAPI artifact is checked.
+Any difference is reported as `[FAIL] ... is outdated` (with the number of changed and
+stale files) or `[FAIL] ... is missing`, a hint to regenerate is printed and the command
+exits with status 1. Check mode never writes into the repository, never creates output
+directories, never touches package files, and its temporary directory is removed even when
+generation fails. `--verbose` lists the changed and stale files and shows the first diff.
+Without `--frontend-folder` only the OpenAPI artifact is checked.
 
 ## Breaking-change detection with oasdiff
 
@@ -335,6 +377,27 @@ other checks oasdiff defines. `--fail-on WARN` also fails on changes oasdiff can
 confirm from the specification alone. The comparison is always against the committed
 baseline, never against a previous temporary file, and it stays separate from ordinary
 generation.
+
+The binary is looked up in this order: `--oasdiff PATH`, `$OASDIFF_BIN`, `PATH`, then the
+usual install locations (`$GOBIN`, `<bench>/.tools`, `<bench>/env/bin`, `~/go/bin`,
+`~/.local/bin`, `/usr/local/bin`, `/usr/bin`). A missing binary is reported before
+discovery runs, with the install options:
+
+```bash
+# inside the dev container: <bench>/.tools is the same folder on the host and in the container
+mkdir -p ~/frappe-bench/.tools
+curl -sSfL https://github.com/oasdiff/oasdiff/releases/download/v1.43.0/oasdiff_1.43.0_linux_amd64.tar.gz \
+  | tar -xz -C /tmp oasdiff
+install -m 0755 /tmp/oasdiff ~/frappe-bench/.tools/
+
+# or point at an existing binary
+bench --site dev.localhost compare-api-contract --app ucm --api-folder ucm/api \
+  --oasdiff /opt/tools/oasdiff
+```
+
+`<bench>/.tools` is the recommended place in a container: the bench directory is mounted
+into the container, so one binary serves the host and every container, and no `PATH`
+change is needed.
 
 ## CI integration
 

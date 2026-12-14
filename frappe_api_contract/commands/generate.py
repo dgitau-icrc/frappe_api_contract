@@ -42,7 +42,8 @@ class CommandError(click.ClickException):
 @click.option("--output-folder", help="Directory for openapi.json, from the app root. Defaults to openapi.")
 @click.option(
 	"--frontend-output",
-	help="Output directory or file, relative to the frontend folder. Defaults to src/generated/api.d.ts.",
+	help="Folder, relative to the frontend folder, that receives one .ts file per API module. "
+	"Defaults to src/generated/api.",
 )
 @click.option(
 	"--check", is_flag=True, help="Report whether generated artifacts are up to date without writing files."
@@ -116,7 +117,7 @@ def _build_request(
 		openapi_file=resolve_openapi_file(resolve_output_folder(output_folder, app_paths)),
 		site_spec_file=_site_spec_file(app_paths, console),
 		frontend=frontend,
-		typescript_file=resolve_frontend_output(frontend, frontend_output) if frontend else None,
+		typescript_folder=resolve_frontend_output(frontend, frontend_output) if frontend else None,
 		check=check,
 		console=console,
 	)

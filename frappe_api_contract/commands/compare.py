@@ -18,7 +18,7 @@ from frappe_api_contract.commands.generate import (
 from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.generator.pipeline import build_specification
 from frappe_api_contract.utils.console import Console
-from frappe_api_contract.utils.oasdiff import run_breaking_change_check
+from frappe_api_contract.utils.oasdiff import find_binary, run_breaking_change_check
 from frappe_api_contract.utils.paths import (
 	OPENAPI_FILENAME,
 	resolve_api_folder,
@@ -42,6 +42,9 @@ from frappe_api_contract.utils.paths import (
 	show_default=True,
 	help="Lowest oasdiff severity that fails the comparison.",
 )
+@click.option(
+	"--oasdiff", "oasdiff_binary", help="Path to the oasdiff binary. Defaults to $OASDIFF_BIN or PATH."
+)
 @click.option("--verbose", is_flag=True, help="Print discovery and generation diagnostics.")
 @pass_context
 def compare_api_contract(
@@ -50,6 +53,7 @@ def compare_api_contract(
 	api_folder: str | None = None,
 	baseline: str | None = None,
 	fail_on: str = "ERR",
+	oasdiff_binary: str | None = None,
 	verbose: bool = False,
 ) -> None:
 	"""Detect breaking API changes between the committed specification and the current code."""
@@ -59,6 +63,8 @@ def compare_api_contract(
 	console = Console(verbose or context.verbose)
 	frappe.init(site=context.sites[0])
 	try:
+		executable = find_binary(oasdiff_binary)
+		console.detail(f"Comparing with {executable}")
 		connect_site(console)
 		app_paths = resolve_app(require_option(app, "Backend Frappe application (--app)", "--app"))
 		folder = resolve_api_folder(
@@ -82,7 +88,7 @@ def compare_api_contract(
 		with tempfile.TemporaryDirectory(prefix="frappe-api-contract-") as directory:
 			current = Path(directory) / OPENAPI_FILENAME
 			current.write_text(specification.text, encoding="utf-8")
-			breaking, report = run_breaking_change_check(baseline_file, current, fail_on)
+			breaking, report = run_breaking_change_check(baseline_file, current, fail_on, oasdiff_binary)
 
 		if report:
 			console.info(report)

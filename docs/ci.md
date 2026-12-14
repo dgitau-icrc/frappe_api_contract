@@ -27,6 +27,9 @@ Install `oasdiff` once per job:
     oasdiff --version
 ```
 
+When the binary lives outside `PATH`, pass it explicitly with `--oasdiff /path/to/oasdiff`
+or set `OASDIFF_BIN`; the command also checks `<bench>/.tools`, `~/go/bin` and `~/.local/bin`.
+
 ## 1. Pull request validation
 
 Save as `.github/workflows/api-contract.yml` in the backend application repository and
@@ -140,8 +143,9 @@ Notes:
   `apps/ucm/frontend`.
 - `yarn install` in `apps/frappe_api_contract` installs the `openapi-typescript` the
   generator runs. The frontend only needs its own dependencies for `tsc`.
-- `--check` fails when `openapi/openapi.json` or `src/generated/api.d.ts` differ from what
-  the current code produces: the "did you forget to regenerate?" guard.
+- `--check` fails when `openapi/openapi.json` or the declarations in
+  `src/generated/api/` differ from what the current code produces: the "did you forget to
+  regenerate?" guard.
 - `compare-api-contract` reads the committed baseline from `<app>/openapi/openapi.json`;
   pass `--baseline` if the contract lives elsewhere.
 - The TypeScript step is the behavioural check: a changed response property breaks `tsc`

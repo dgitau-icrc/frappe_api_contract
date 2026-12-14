@@ -4,7 +4,7 @@ import inspect
 from dataclasses import dataclass
 from typing import Any
 
-from frappe_api_contract.generator.annotations import SchemaBuilder
+from frappe_api_contract.generator.annotations import REF_PREFIX, SchemaBuilder
 from frappe_api_contract.generator.discovery import ApiEndpoint
 
 OPENAPI_VERSION = "3.0.3"
@@ -40,8 +40,17 @@ ERROR_SCHEMA: dict = {
 
 
 @dataclass(frozen=True)
+class ModuleDocument:
+	"""The OpenAPI document of a single API module, used for the per-file declarations."""
+
+	module: str
+	document: dict
+
+
+@dataclass(frozen=True)
 class OpenApiDocument:
 	document: dict
+	modules: tuple[ModuleDocument, ...]
 	diagnostics: tuple[str, ...]
 
 
@@ -52,30 +61,68 @@ def build_document(
 	description: str,
 	endpoints: list[ApiEndpoint],
 ) -> OpenApiDocument:
-	"""Build a deterministic OpenAPI 3.0 document for the given endpoints."""
+	"""Build a deterministic OpenAPI 3.0 document, plus one document per API module."""
 	builder = SchemaBuilder()
 	error_ref = builder.add_named(ERROR_SCHEMA_NAME, ERROR_SCHEMA)
+	info = {"title": f"{app} API", "version": version, "description": description}
 
 	paths: dict[str, dict] = {}
+	paths_by_module: dict[str, dict] = {}
 	for endpoint in sorted(endpoints, key=lambda item: item.dotted_path):
 		path = f"{ENDPOINT_PREFIX}{endpoint.dotted_path}"
-		paths[path] = {
+		operations = {
 			method.lower(): _operation(endpoint, method, builder, error_ref)
 			for method in sorted(endpoint.http_methods)
 		}
+		paths[path] = operations
+		paths_by_module.setdefault(endpoint.module, {})[path] = operations
 
-	document = {
+	document = _assemble(info, paths, builder.schemas)
+	modules = tuple(
+		ModuleDocument(
+			module=module,
+			document=_assemble(info, module_paths, _reachable_schemas(module_paths, builder.schemas)),
+		)
+		for module, module_paths in sorted(paths_by_module.items())
+	)
+
+	return OpenApiDocument(document=document, modules=modules, diagnostics=tuple(builder.diagnostics))
+
+
+def _assemble(info: dict, paths: dict, schemas: dict) -> dict:
+	return {
 		"openapi": OPENAPI_VERSION,
-		"info": {"title": f"{app} API", "version": version, "description": description},
+		"info": dict(info),
 		"paths": dict(sorted(paths.items())),
 		"components": {
-			"schemas": dict(sorted(builder.schemas.items())),
+			"schemas": dict(sorted(schemas.items())),
 			"securitySchemes": SECURITY_SCHEMES,
 		},
 		"security": [{"frappe_session": []}, {"frappe_token": []}],
 	}
 
-	return OpenApiDocument(document=document, diagnostics=tuple(builder.diagnostics))
+
+def _reachable_schemas(paths: dict, schemas: dict) -> dict:
+	"""Only the component schemas a module's paths actually reference, transitively."""
+	needed: list[str] = []
+	seen: set[str] = set()
+	stack: list = [paths]
+
+	while stack:
+		node = stack.pop()
+		if isinstance(node, dict):
+			reference = node.get("$ref")
+			if isinstance(reference, str) and reference.startswith(REF_PREFIX):
+				name = reference[len(REF_PREFIX) :]
+				if name not in seen:
+					seen.add(name)
+					needed.append(name)
+					stack.append(schemas.get(name, {}))
+			stack.extend(node.values())
+		elif isinstance(node, list):
+			stack.extend(node)
+
+	return {name: schemas[name] for name in sorted(needed) if name in schemas}
 
 
 def _operation(endpoint: ApiEndpoint, method: str, builder: SchemaBuilder, error_ref: dict) -> dict:

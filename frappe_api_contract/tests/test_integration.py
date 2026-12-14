@@ -19,6 +19,7 @@ from frappe_api_contract.tests.support import (
 	install_frappe_stub,
 	reset_frappe_stub,
 )
+from frappe_api_contract.utils import oasdiff
 from frappe_api_contract.utils.console import Console
 from frappe_api_contract.utils.oasdiff import run_breaking_change_check
 
@@ -96,7 +97,7 @@ class EndToEndTest(unittest.TestCase):
 		self.frontend = self.root / "frontend"
 		self.frontend.mkdir()
 		self.openapi_file = self.root / "openapi" / "openapi.json"
-		self.typescript_file = self.frontend / "src" / "generated" / "api.d.ts"
+		self.typescript_folder = self.frontend / "src" / "generated" / "api"
 
 	def tearDown(self) -> None:
 		self._package.__exit__(None, None, None)
@@ -108,7 +109,7 @@ class EndToEndTest(unittest.TestCase):
 			api_folder=self.package.api_folder,
 			openapi_file=self.openapi_file,
 			frontend=self.frontend,
-			typescript_file=self.typescript_file,
+			typescript_folder=self.typescript_folder,
 			check=check,
 			console=Console(),
 		)
@@ -137,8 +138,11 @@ class EndToEndTest(unittest.TestCase):
 			[parameter["name"] for parameter in operation["parameters"]],
 			["limit"],
 		)
+		declaration = self.typescript_folder / "sample.ts"
+		self.assertIn("/api/method/demo_app.api.sample.list_items", declaration.read_text(encoding="utf-8"))
 		self.assertIn(
-			"/api/method/demo_app.api.sample.list_items", self.typescript_file.read_text(encoding="utf-8")
+			'export * as sample from "./sample";',
+			(self.typescript_folder / "index.ts").read_text(encoding="utf-8"),
 		)
 
 	def test_contract_change_is_detected(self) -> None:
@@ -170,14 +174,20 @@ class EndToEndTest(unittest.TestCase):
 		current.write_text(specification.text, encoding="utf-8")
 
 		binary = install_fake_oasdiff(self.root / "bin")
-		with mock.patch.dict(os.environ, {"PATH": f"{binary.parent}:{os.environ.get('PATH', '')}"}):
+		with (
+			mock.patch.dict(os.environ, {"PATH": f"{binary.parent}:{os.environ.get('PATH', '')}"}),
+			mock.patch.object(oasdiff, "common_locations", return_value=[]),
+		):
 			breaking, report = run_breaking_change_check(self.openapi_file, current, "ERR")
 
 		self.assertTrue(breaking)
 		self.assertIn("new-required-request-parameter status", report)
 
 	def test_missing_oasdiff_is_reported(self) -> None:
-		with mock.patch.dict(os.environ, {"PATH": str(self.root / "empty")}):
+		with (
+			mock.patch.dict(os.environ, {"PATH": str(self.root / "empty")}),
+			mock.patch.object(oasdiff, "common_locations", return_value=[]),
+		):
 			with self.assertRaises(ContractError) as raised:
 				run_breaking_change_check(self.openapi_file, self.openapi_file)
 
