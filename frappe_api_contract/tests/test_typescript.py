@@ -223,8 +223,14 @@ class GenerationTest(unittest.TestCase):
 		self.assertIn("Failed to run prettier", str(raised.exception))
 
 	def test_a_cli_that_cannot_start_is_reported(self) -> None:
-		with mock.patch(
-			"frappe_api_contract.generator.typescript.subprocess.run", side_effect=OSError("boom")
+		with (
+			mock.patch(
+				"frappe_api_contract.generator.typescript._cli_command",
+				return_value=["openapi-typescript"],
+			),
+			mock.patch(
+				"frappe_api_contract.generator.typescript.subprocess.run", side_effect=OSError("boom")
+			),
 		):
 			with self.assertRaises(ContractError) as raised:
 				_run(self.root / "spec.json", self.root / "out.ts")

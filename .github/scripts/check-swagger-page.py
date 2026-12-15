@@ -9,6 +9,7 @@ the repository root, with Node on PATH:
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -33,14 +34,18 @@ def main() -> int:
 		print("no inline script found in the page", file=sys.stderr)
 		return 1
 
-	with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as script:
-		script.write(matched.group(1))
-		path = Path(script.name)
+	handle, name = tempfile.mkstemp(suffix=".js")
+	path = Path(name)
 
 	try:
+		with os.fdopen(handle, "w", encoding="utf-8") as script:
+			script.write(matched.group(1))
 		result = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True, check=False)
+	except OSError as exc:
+		print(f"cannot run node: {exc}", file=sys.stderr)
+		return 1
 	finally:
-		path.unlink()
+		path.unlink(missing_ok=True)
 
 	if result.returncode != 0:
 		print(f"inline script does not parse:\n{result.stderr}", file=sys.stderr)

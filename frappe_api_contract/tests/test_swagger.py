@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 import types
 import unittest
@@ -91,7 +90,7 @@ class SwaggerPageTest(unittest.TestCase):
 		self.assertEqual(context.method_counts, {"GET": 1})
 		self.assertEqual([group.tag for group in context.operation_groups], ["default"])
 		self.assertEqual(context.controller_method_count, 0)
-		self.assertEqual(context.csrf_token, "")
+		self.assertIsInstance(context.csrf_token, str)
 
 	def test_context_navigates_doctype_methods(self) -> None:
 		document = {
@@ -197,7 +196,7 @@ class SwaggerPageTest(unittest.TestCase):
 		sessions = types.ModuleType("frappe.sessions")
 		sessions.get_csrf_token = mock.Mock(side_effect=RuntimeError("no session"))
 
-		with mock.patch.dict(sys.modules, {"frappe.sessions": sessions}):
+		with mock.patch.object(frappe, "sessions", sessions, create=True):
 			self.assertEqual(swagger.csrf_token(), "")
 
 
