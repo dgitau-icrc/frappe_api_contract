@@ -2,15 +2,7 @@
 
 # Frappe API Contract
 
-**OpenAPI contracts and TypeScript types, generated from the whitelisted methods of a Frappe application.**
-
-[Overview](#overview) · [Installation](#installation) · [Contract generation](#contract-generation) · [Contract comparison](#contract-comparison) · [Swagger UI](#swagger-ui) · [Tests](#tests) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Support](SUPPORT.md)
-
-## Overview
-
-`frappe_api_contract` reads the API a Frappe application exposes, writes an OpenAPI 3
-document, serves it at `/swagger`, and generates the TypeScript declarations a frontend
-consumes.
+`frappe_api_contract` is a developer tooling for Frappe apps that automatically discovers whitelisted API methods, generates OpenAPI specifications, produces TypeScript declarations for frontend consumers, and validates API contracts to detect breaking changes. Includes an interactive, searchable Swagger documentation interface for exploring and testing published APIs.
 
 - **One source of truth.** Python source → OpenAPI → TypeScript. The types come from the
   contract, never from the annotations directly, so the frontend cannot drift from the
@@ -27,11 +19,11 @@ consumes.
 
 What is documented:
 
-| Source | Becomes |
-| ------ | ------- |
-| `@frappe.whitelist()` module-level functions | `GET`/`POST`/… `/api/method/<dotted.path>` |
-| Whitelisted DocType controller methods | the shared `POST /api/method/run_doc_method` operation, with a `DocType / Method / Arguments / Access` table |
-| Everything else | ignored |
+| Source                                       | Becomes                                                                                                      |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `@frappe.whitelist()` module-level functions | `GET`/`POST`/… `/api/method/<dotted.path>`                                                                   |
+| Whitelisted DocType controller methods       | the shared `POST /api/method/run_doc_method` operation, with a `DocType / Method / Arguments / Access` table |
+| Everything else                              | ignored                                                                                                      |
 
 DocType controller methods are JSON-only; they never produce TypeScript.
 
@@ -47,13 +39,13 @@ cd apps/frappe_api_contract && yarn install   # openapi-typescript and Swagger U
 No Python dependencies of its own; it never installs global packages and never edits another
 project's manifest.
 
-| Tool | Used for | Comes from |
-| ---- | -------- | ---------- |
-| Frappe framework | everything | the bench |
-| `openapi-typescript` | TypeScript declarations | this app (`yarn install`) |
-| `prettier` | formatting the declarations | the frontend folder's own install |
-| `oasdiff` ≥ 1.1 | breaking-change detection | `<bench>/.tools`, `go install`, a release, or `--oasdiff PATH` |
-| Swagger UI assets | the `/swagger` page | `yarn build:swagger` (falls back to the pinned CDN) |
+| Tool                 | Used for                    | Comes from                                                     |
+| -------------------- | --------------------------- | -------------------------------------------------------------- |
+| Frappe framework     | everything                  | the bench                                                      |
+| `openapi-typescript` | TypeScript declarations     | this app (`yarn install`)                                      |
+| `prettier`           | formatting the declarations | the frontend folder's own install                              |
+| `oasdiff` ≥ 1.1      | breaking-change detection   | `<bench>/.tools`, `go install`, a release, or `--oasdiff PATH` |
+| Swagger UI assets    | the `/swagger` page         | `yarn build:swagger` (falls back to the pinned CDN)            |
 
 ## Contract generation
 
@@ -63,28 +55,28 @@ bench generate-api-contract --app <app> [--api-folder <folder>] [--frontend-fold
 
 Pick any combination of outputs — at least one is required:
 
-| Goal | Command |
-| ---- | ------- |
+| Goal                                  | Command                                                                                                  |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | Served at `/swagger` + frontend types | `bench --site dev.localhost generate-api-contract --app ucm --api-folder ucm/api --frontend-folder prot` |
-| JSON artifact for another tool | `bench generate-api-contract --app ucm --spec-file build/ucm-openapi.json` |
-| Frontend types only, no JSON | `bench generate-api-contract --app ucm --api-folder ucm/api --frontend-folder prot` |
-| Whole app, DocType methods included | `bench generate-api-contract --app ucm --spec-file build/ucm-openapi.json` (no `--api-folder`) |
-| CI: declarations must be current | `bench generate-api-contract --app ucm --api-folder ucm/api --frontend-folder prot --check` |
+| JSON artifact for another tool        | `bench generate-api-contract --app ucm --spec-file build/ucm-openapi.json`                               |
+| Frontend types only, no JSON          | `bench generate-api-contract --app ucm --api-folder ucm/api --frontend-folder prot`                      |
+| Whole app, DocType methods included   | `bench generate-api-contract --app ucm --spec-file build/ucm-openapi.json` (no `--api-folder`)           |
+| CI: declarations must be current      | `bench generate-api-contract --app ucm --api-folder ucm/api --frontend-folder prot --check`              |
 
-| Option | Default | Meaning |
-| ------ | ------- | ------- |
-| `--app` | **required** | Installed application to document. |
-| `--api-folder` | — | Document only this folder. Omit it for the whole application. |
-| `--frontend-folder` | — | Write the TypeScript declarations here. Omit it to skip them. |
+| Option              | Default         | Meaning                                                                         |
+| ------------------- | --------------- | ------------------------------------------------------------------------------- |
+| `--app`             | **required**    | Installed application to document.                                              |
+| `--api-folder`      | —               | Document only this folder. Omit it for the whole application.                   |
+| `--frontend-folder` | —               | Write the TypeScript declarations here. Omit it to skip them.                   |
 | `--frontend-output` | `src/types/api` | Folder inside the frontend for one `.ts` per module. Needs `--frontend-folder`. |
-| `--spec-file` | — | Write the JSON to this file. |
-| `--check` | off | Validate the committed declarations without writing anything. |
-| `--verbose` | off | Print discovery and generation diagnostics. |
+| `--spec-file`       | —               | Write the JSON to this file.                                                    |
+| `--check`           | off             | Validate the committed declarations without writing anything.                   |
+| `--verbose`         | off             | Print discovery and generation diagnostics.                                     |
 
-| Output | Written when |
-| ------ | ------------ |
-| `sites/<site>/openapi/<app>.json` | `bench --site` is used; this is what `/swagger` serves. |
-| `--spec-file` | Passed. `--check` never writes it. |
+| Output                             | Written when                                               |
+| ---------------------------------- | ---------------------------------------------------------- |
+| `sites/<site>/openapi/<app>.json`  | `bench --site` is used; this is what `/swagger` serves.    |
+| `--spec-file`                      | Passed. `--check` never writes it.                         |
 | `<frontend>/src/types/api/**/*.ts` | `--frontend-folder` is passed. `--check` compares instead. |
 
 Every relative path is read from the app root, `apps/<app>/`: `--api-folder ucm/api` is
@@ -106,9 +98,9 @@ bench compare-api-contract --app <app> --api-folder <folder> [--frontend-folder 
 It reads the app from git at `--revision` (default `HEAD`), generates both contracts in a
 temporary directory and runs `oasdiff breaking` for the baseline:
 
-| Question | How |
-| -------- | --- |
-| Did the API break? | `oasdiff breaking` comparing `--revision` with the working tree (`--fail-on ERR` or `WARN`). |
+| Question                                | How                                                                                                                 |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Did the API break?                      | `oasdiff breaking` comparing `--revision` with the working tree (`--fail-on ERR` or `WARN`).                        |
 | Are the committed declarations current? | With `--frontend-folder`: regenerate from the code into a temporary directory and compare with the committed files. |
 
 Both checks fail the command with exit `1`. Nothing is written or committed.
@@ -161,15 +153,15 @@ and the `/swagger` context.
 
 ## Documentation
 
-| Document | Contents |
-| -------- | -------- |
-| [docs/commands.md](docs/commands.md) | Every option, output rule, paths, examples, exit codes, both commands. |
+| Document                                 | Contents                                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [docs/commands.md](docs/commands.md)     | Every option, output rule, paths, examples, exit codes, both commands.                       |
 | [docs/generation.md](docs/generation.md) | Discovery rules, DocType methods, OpenAPI shape, annotations, TypeScript layout, check mode. |
-| [docs/swagger.md](docs/swagger.md) | The `/swagger` page: navigation, filters, Try it out, troubleshooting. |
-| [docs/ci.md](docs/ci.md) | Pull-request and integration workflows. |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Local setup, tests, linting, how to propose a change. |
-| [SECURITY.md](SECURITY.md) | Supported versions and how to report a vulnerability. |
-| [SUPPORT.md](SUPPORT.md) | Where to ask questions and what to include. |
+| [docs/swagger.md](docs/swagger.md)       | The `/swagger` page: navigation, filters, Try it out, troubleshooting.                       |
+| [docs/ci.md](docs/ci.md)                 | Pull-request and integration workflows.                                                      |
+| [CONTRIBUTING.md](CONTRIBUTING.md)       | Local setup, tests, linting, how to propose a change.                                        |
+| [SECURITY.md](SECURITY.md)               | Supported versions and how to report a vulnerability.                                        |
+| [SUPPORT.md](SUPPORT.md)                 | Where to ask questions and what to include.                                                  |
 
 ## Licence
 
