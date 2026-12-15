@@ -32,13 +32,39 @@ bench --site dev.localhost compare-api-contract \
 ## Tests
 
 ```bash
-bench --site test_site run-tests --app frappe_api_contract
-python -m unittest discover -s frappe_api_contract/tests -t .   # standalone
+bench --site test_site run-tests --app frappe_api_contract --coverage
+coverage run -m unittest discover -s frappe_api_contract/tests -t .   # standalone
+coverage report                                                      # fails below 95%
 ```
 
 The suite is database-free: `tests/support.py` installs a small `frappe` stub when the
-framework is not importable. New behaviour needs a test; keep new fixtures in
-`tests/support.py` (for example `ApiPackage(..., extra={...})` for DocType controllers).
+framework is not importable, so the standalone run needs only `click` and `coverage`.
+New behaviour needs a test; keep new fixtures in `tests/support.py` (for example
+`ApiPackage(..., extra={...})` for DocType controllers). Coverage is reported for the
+application code only: `tests/`, fixtures and `hooks.py` are omitted in `pyproject.toml`.
+
+The `/swagger` page has a static check as well: it renders the template and parses the
+inline script with Node, without a site or a browser.
+
+```bash
+pip install jinja2
+python .github/scripts/check-swagger-page.py
+```
+
+## Continuous integration
+
+| Workflow | What it runs |
+| -------- | ------------ |
+| `.github/workflows/ci.yml` | A bench with `test_site`: the full suite with coverage, then a fixture contract through `generate-api-contract` and `--check`. Nightly against Frappe `version-16`. |
+| `.github/workflows/unit.yml` | The standalone suite with the coverage threshold, and the static `/swagger` page check. No services. |
+| `.github/workflows/linter.yml` | Commitlint, the pre-commit hooks, Frappe's Semgrep rules, `pip-audit` and `yarn audit`. |
+| `.github/workflows/betterleaks.yml` | Secret scan of the pull request's commits. |
+
+Pushes run on `develop` (development) and `main` (stable); every pull request runs
+regardless of its base branch. There are no version branches.
+
+The bench setup both bench jobs share is `.github/actions/setup-site/action.yml`.
+Actions are pinned to commits; Dependabot moves the pins and the Node tooling.
 
 ## Linting and formatting
 

@@ -15,6 +15,9 @@ dependencies = [
 requires = ["flit_core >=3.4,<4"]
 build-backend = "flit_core.buildapi"
 
+[tool.bench.frappe-dependencies]
+frappe = ">=16.0.0,<17.0.0"
+
 # These dependencies are only installed when developer mode is enabled
 [tool.bench.dev-dependencies]
 # package_name = "~=1.1.0"
@@ -63,3 +66,24 @@ typing-modules = ["frappe.types.DF"]
 quote-style = "double"
 indent-style = "tab"
 docstring-code-format = true
+
+# `coverage run --source=frappe_api_contract` and `bench run-tests --coverage`
+# report the application code, not the tests that exercise it.
+[tool.coverage.run]
+source = ["frappe_api_contract"]
+omit = [
+	"frappe_api_contract/hooks.py",
+	"frappe_api_contract/patches/*",
+	"frappe_api_contract/templates/*",
+	"frappe_api_contract/tests/*",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 95
+exclude_lines = [
+	"pragma: no cover",
+	"if TYPE_CHECKING:",
+	"raise NotImplementedError",
+]

@@ -1,0 +1,87 @@
+# Unit tests without a site: the suite installs a small frappe stub, so it runs
+# on bare Python, faster than the bench of ci.yml and on every pull request even
+# while a bench job is queued. Coverage fails below the threshold in pyproject.toml.
+# The page job renders www/swagger.html and parses its inline script with Node:
+# no site, no browser, no Swagger UI bundle.
+#
+# Apart from ci.yml, as UCM's unit.yml is: its own triggers, its own timeout and
+# its own check, so a front end failure never cancels or reruns the server tests.
+name: Unit Testing
+
+# The triggers of ci.yml, without its nightly run
+on:
+  push:
+    branches:
+      - develop
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: unit-frappe-api-contract-${{ github.event.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Every action is pinned to a commit, as in ci.yml.
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    name: Python (no bench)
+
+    steps:
+      - name: Clone
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          cache: pip
+
+      # click is the CLI library Frappe provides in a bench; the suite imports the commands
+      - name: Install the test tools
+        run: pip install click coverage
+
+      - name: Run the tests, with coverage
+        run: coverage run -m unittest discover -s frappe_api_contract/tests -t .
+
+      - name: Report the coverage
+        run: |
+          coverage report
+          coverage xml
+
+      - name: Publish the coverage report
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-coverage
+          path: coverage.xml
+          if-no-files-found: error
+
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    name: Swagger Page
+
+    steps:
+      - name: Clone
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install Jinja
+        run: pip install jinja2
+
+      - name: Render the page and parse its inline script
+        run: python .github/scripts/check-swagger-page.py

@@ -1,0 +1,110 @@
+# A bench at ~/frappe-bench with this repository's frappe_api_contract installed
+# on test_site, and the app's Node tooling installed (openapi-typescript, prettier).
+# The one setup of ci.yml and unit.yml: a change here reaches both. The job brings
+# the services, which an action cannot declare: MariaDB on 3306 (root password
+# "root"), Redis on 13000 and 11000. Runs after actions/checkout, which puts this
+# file in the workspace.
+#
+# Every action is pinned to a commit and bench to a release. Dependabot moves the
+# SHAs here too (dependabot.yml).
+name: Set up the test site
+description: Bench, frappe_api_contract installed on test_site, Node tooling installed
+
+inputs:
+  frappe-bench-version:
+    description: The frappe-bench release that creates the bench
+    default: 5.31.0
+  frappe-branch:
+    description: The Frappe major this branch supports, as pyproject.toml declares it
+    default: version-16
+  dev-requirements:
+    description: Install the apps' development requirements, the test tools of bench run-tests
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.14'
+
+    - name: Setup Node
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+        check-latest: true
+
+    - name: Cache pip
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('**/*requirements.txt', '**/pyproject.toml', '**/setup.py', '**/setup.cfg') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-
+          ${{ runner.os }}-
+
+    - name: Get yarn cache directory path
+      id: yarn-cache-dir-path
+      shell: bash
+      run: 'echo "dir=$(yarn cache dir)" >> $GITHUB_OUTPUT'
+
+    - name: Cache yarn
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.yarn-cache-dir-path.outputs.dir }}
+        key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-yarn-
+
+    - name: Install MariaDB Client
+      shell: bash
+      run: |
+        # MariaDB's client where the package mirrors answer; else the runner's own MySQL client, which Frappe uses
+        # where MariaDB's is missing (frappe.database.get_command): a mirror outage no longer stops the tests
+        if ! (sudo apt-get update && sudo apt-get install -y mariadb-client); then
+          command -v mysql
+          echo "::warning::MariaDB client not installed (package mirrors unreachable): the runner's MySQL client is used"
+        fi
+
+    - name: Setup
+      shell: bash
+      env:
+        FRAPPE_BENCH_VERSION: ${{ inputs.frappe-bench-version }}
+        FRAPPE_BRANCH: ${{ inputs.frappe-branch }}
+      run: |
+        pip install "frappe-bench==${FRAPPE_BENCH_VERSION}"
+        bench init --frappe-branch "${FRAPPE_BRANCH}" --skip-redis-config-generation --skip-assets --python "$(which python)" ~/frappe-bench
+
+    - name: Get frappe_api_contract
+      shell: bash
+      working-directory: /home/runner/frappe-bench
+      env:
+        CI: 'Yes'
+      run: bench get-app frappe_api_contract $GITHUB_WORKSPACE
+
+    # The app owns the openapi-typescript and prettier versions it runs: no
+    # lifecycle scripts, so no dependency runs code of its own at install
+    - name: Install the app's Node tooling
+      shell: bash
+      working-directory: /home/runner/frappe-bench/apps/frappe_api_contract
+      run: yarn install --frozen-lockfile --ignore-scripts
+
+    # Reinstalls every app's packages besides: about 30 seconds a job that does
+    # not run bench run-tests saves
+    - name: Install the development requirements
+      if: inputs.dev-requirements == 'true'
+      shell: bash
+      working-directory: /home/runner/frappe-bench
+      env:
+        CI: 'Yes'
+      run: bench setup requirements --dev
+
+    - name: Create test_site
+      shell: bash
+      working-directory: /home/runner/frappe-bench
+      env:
+        CI: 'Yes'
+      run: |
+        bench new-site --db-root-password root --admin-password admin test_site
+        bench --site test_site install-app frappe_api_contract

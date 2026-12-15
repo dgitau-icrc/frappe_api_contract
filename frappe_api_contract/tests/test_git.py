@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.generator.pipeline import build_specification
@@ -16,8 +18,14 @@ from frappe_api_contract.tests.support import (
 	install_frappe_stub,
 	reset_frappe_stub,
 )
+from frappe_api_contract.utils import git as git_module
 from frappe_api_contract.utils.console import Console
-from frappe_api_contract.utils.git import export_revision, repository_root, resolve_revision
+from frappe_api_contract.utils.git import (
+	export_revision,
+	find_binary,
+	repository_root,
+	resolve_revision,
+)
 from frappe_api_contract.utils.paths import AppPaths
 
 install_frappe_stub()
@@ -194,6 +202,73 @@ class NestedApplicationTest(unittest.TestCase):
 		document = json.loads(baseline.text)
 		parameters = [item["name"] for item in document["paths"][PATH]["get"]["parameters"]]
 		self.assertEqual(parameters, ["limit"])
+
+
+class GitFailureTest(unittest.TestCase):
+	def test_missing_git_is_reported(self) -> None:
+		with mock.patch.object(git_module.shutil, "which", return_value=None):
+			with self.assertRaises(ContractError) as raised:
+				find_binary()
+
+		self.assertIn("git was not found", str(raised.exception))
+
+	def test_a_failing_git_invocation_is_reported(self) -> None:
+		with mock.patch.object(git_module.subprocess, "run", side_effect=OSError("boom")):
+			with self.assertRaises(ContractError) as raised:
+				repository_root(Path.cwd())
+
+		self.assertIn("Failed to run", str(raised.exception))
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_exporting_an_unknown_commit_is_reported(self) -> None:
+		with tempfile.TemporaryDirectory(prefix="fac-git-export-") as temporary:
+			root = Path(temporary) / "repository"
+			root.mkdir()
+			git(root, "init", "--quiet")
+			(root / "module.py").write_text("first\n", encoding="utf-8")
+			git(root, "add", ".")
+			git(root, "commit", "--quiet", "-m", "first")
+
+			with self.assertRaises(ContractError) as raised:
+				export_revision(root, "does-not-exist", Path("module.py"), Path(temporary) / "out")
+
+		self.assertIn("Cannot export", str(raised.exception))
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_a_tar_failure_is_reported(self) -> None:
+		with tempfile.TemporaryDirectory(prefix="fac-git-tar-") as temporary:
+			root = Path(temporary) / "repository"
+			root.mkdir()
+			git(root, "init", "--quiet")
+			(root / "module.py").write_text("first\n", encoding="utf-8")
+			git(root, "add", ".")
+			git(root, "commit", "--quiet", "-m", "first")
+			commit = resolve_revision(root, "HEAD")
+
+			with mock.patch.object(git_module.tarfile, "open") as opened:
+				opened.return_value.__enter__.return_value.extractall.side_effect = tarfile.TarError("bad")
+				with self.assertRaises(ContractError) as raised:
+					export_revision(root, commit, Path("module.py"), Path(temporary) / "out")
+
+		self.assertIn("Cannot unpack", str(raised.exception))
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_a_python_without_extraction_filters_still_extracts(self) -> None:
+		with tempfile.TemporaryDirectory(prefix="fac-git-filter-") as temporary:
+			root = Path(temporary) / "repository"
+			root.mkdir()
+			git(root, "init", "--quiet")
+			(root / "module.py").write_text("first\n", encoding="utf-8")
+			git(root, "add", ".")
+			git(root, "commit", "--quiet", "-m", "first")
+			commit = resolve_revision(root, "HEAD")
+
+			with mock.patch.object(git_module.tarfile, "open") as opened:
+				archive = opened.return_value.__enter__.return_value
+				archive.extractall.side_effect = [TypeError("no filter"), None]
+				export_revision(root, commit, Path("module.py"), Path(temporary) / "out")
+
+			self.assertEqual(archive.extractall.call_count, 2)
 
 
 if __name__ == "__main__":

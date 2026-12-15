@@ -1,9 +1,30 @@
 exclude: 'node_modules|.git'
 default_stages: [pre-commit]
+# `pre-commit install` then sets up both hooks
+default_install_hook_types: [pre-commit, commit-msg]
 fail_fast: false
 
 
 repos:
+  # betterleaks is the binary the dev container installs, not an upstream hook,
+  # which would build a Go toolchain on the first commit. CI has no such binary,
+  # so linter.yml skips this hook and betterleaks.yml runs the same scan.
+  - repo: local
+    hooks:
+      - id: betterleaks
+        name: betterleaks
+        entry: betterleaks git --pre-commit --staged --redact --verbose
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: commitlint
+        name: commitlint
+        entry: commitlint --edit
+        language: node
+        additional_dependencies:
+          - "@commitlint/cli@21.3.0"
+        stages: [commit-msg]
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
