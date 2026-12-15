@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import frappe
 
+from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.tests.support import install_frappe_stub
 from frappe_api_contract.www import swagger
 
@@ -48,10 +51,25 @@ class SwaggerPageTest(unittest.TestCase):
 			patch.start()
 			self.addCleanup(patch.stop)
 
+		previous_site = getattr(frappe.local, "site", None)
+		previous_redirect = getattr(frappe.local.flags, "redirect_location", None)
+		previous_form_dict = frappe.form_dict
+
+		def restore_local() -> None:
+			if previous_site is None:
+				frappe.local.__dict__.pop("site", None)
+			else:
+				frappe.local.site = previous_site
+			if previous_redirect is None:
+				frappe.local.flags.__dict__.pop("redirect_location", None)
+			else:
+				frappe.local.flags.redirect_location = previous_redirect
+			frappe.form_dict = previous_form_dict
+
+		self.addCleanup(restore_local)
 		frappe.session.user = "Administrator"
 		frappe.form_dict = {}
 		frappe.local.site = "demo.localhost"
-		self.addCleanup(setattr, frappe, "form_dict", {})
 
 	def tearDown(self) -> None:
 		self._temporary.cleanup()
@@ -154,6 +172,33 @@ class SwaggerPageTest(unittest.TestCase):
 		self.assertEqual(
 			assets["bundle"], "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"
 		)
+
+	def test_a_broken_published_contract_is_reported(self) -> None:
+		(self.site / "openapi" / "demo_app.json").write_text("{not json", encoding="utf-8")
+		context = Context()
+
+		swagger.get_context(context)
+
+		self.assertEqual(context.specs, [])
+		self.assertIsNone(context.selected)
+		self.assertEqual(json.loads(context.document_json), {})
+		self.assertEqual(len(context.problems), 1)
+
+	def test_a_contract_that_cannot_be_read_is_reported(self) -> None:
+		with mock.patch.object(swagger, "read_spec", side_effect=ContractError("Cannot read contract")):
+			context = Context()
+			swagger.get_context(context)
+
+		self.assertEqual(context.specs[0].app, "demo_app")
+		self.assertEqual(json.loads(context.document_json), {})
+		self.assertIn("Cannot read contract", context.problems)
+
+	def test_a_failing_csrf_lookup_is_ignored(self) -> None:
+		sessions = types.ModuleType("frappe.sessions")
+		sessions.get_csrf_token = mock.Mock(side_effect=RuntimeError("no session"))
+
+		with mock.patch.dict(sys.modules, {"frappe.sessions": sessions}):
+			self.assertEqual(swagger.csrf_token(), "")
 
 
 if __name__ == "__main__":

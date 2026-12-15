@@ -9,6 +9,10 @@ from unittest import mock
 
 from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.generator.typescript import (
+	Formatter,
+	_cli_command,
+	_namespace,
+	_run,
 	generate_declarations,
 	index_file,
 	module_file,
@@ -207,9 +211,56 @@ class GenerationTest(unittest.TestCase):
 
 		self.assertEqual((self.output / "user_access.ts").read_text(encoding="utf-8"), "node cli")
 
+	def test_a_prettier_that_cannot_start_is_reported(self) -> None:
+		formatter = Formatter(command=("prettier",), directory=self.root)
 
-if __name__ == "__main__":
-	unittest.main()
+		with mock.patch(
+			"frappe_api_contract.generator.typescript.subprocess.run", side_effect=OSError("boom")
+		):
+			with self.assertRaises(ContractError) as raised:
+				formatter.format("export {};", self.output / "user_access.ts")
+
+		self.assertIn("Failed to run prettier", str(raised.exception))
+
+	def test_a_cli_that_cannot_start_is_reported(self) -> None:
+		with mock.patch(
+			"frappe_api_contract.generator.typescript.subprocess.run", side_effect=OSError("boom")
+		):
+			with self.assertRaises(ContractError) as raised:
+				_run(self.root / "spec.json", self.root / "out.ts")
+
+		self.assertIn("Failed to run openapi-typescript", str(raised.exception))
+
+	def test_a_cli_that_writes_nothing_is_reported(self) -> None:
+		script = self.tools / "node_modules" / ".bin" / "openapi-typescript"
+		script.parent.mkdir(parents=True)
+		script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+		script.chmod(0o755)
+
+		with self.assertRaises(ContractError) as raised:
+			self.generate({Path("user_access.ts"): document("demo")})
+
+		self.assertIn("did not write", str(raised.exception))
+
+	def test_the_cli_script_needs_node(self) -> None:
+		script = self.tools / "node_modules" / "openapi-typescript" / "bin" / "cli.js"
+		script.parent.mkdir(parents=True)
+		script.write_text("", encoding="utf-8")
+
+		with (
+			mock.patch(TOOL_ROOT, return_value=self.tools),
+			mock.patch("frappe_api_contract.generator.typescript.shutil.which", return_value=None),
+		):
+			with self.assertRaises(ContractError) as raised:
+				_cli_command()
+
+		self.assertIn("Node.js", str(raised.exception))
+
+	def test_namespace_names_are_valid_identifiers(self) -> None:
+		names: dict[str, int] = {}
+
+		self.assertEqual(_namespace(Path("1foo.ts"), names), "_1foo")
+		self.assertEqual(_namespace(Path("1foo.ts"), names), "_1foo_2")
 
 
 if __name__ == "__main__":

@@ -494,7 +494,9 @@ def _describe(function: Any, candidate: _Candidate, console: Console) -> dict[st
 
 	return {
 		"http_methods": tuple(
-			method.upper() for method in declared if method.upper() in OPENAPI_HTTP_METHODS
+			method.upper()
+			for method in declared
+			if isinstance(method, str) and method.upper() in OPENAPI_HTTP_METHODS
 		),
 		"allow_guest": function in frappe.guest_methods,
 		"summary": _summary(target),

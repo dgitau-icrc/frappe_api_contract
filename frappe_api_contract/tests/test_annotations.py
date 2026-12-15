@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import inspect
+import typing
 import unittest
-from typing import Annotated, Any, Literal, Optional, TypedDict, Union
+from typing import Annotated, Any, Literal, NewType, Optional, TypedDict, TypeVar, Union
 
 from frappe_api_contract.generator.annotations import SchemaBuilder
 from frappe_api_contract.tests.support import install_frappe_stub
@@ -45,6 +47,60 @@ class Address:
 class Unsupported:
 	def __init__(self) -> None:
 		self.value = 1
+
+
+class Empty(enum.Enum):
+	pass
+
+
+class Mixed(enum.Enum):
+	NUMBER = 1
+	TEXT = "text"
+
+
+@dataclasses.dataclass
+class Bag:
+	items: list[int] = dataclasses.field(default_factory=list)
+	label: str = "bag"
+
+
+class MyDict(dict):
+	pass
+
+
+class MyList(list):
+	pass
+
+
+class Broken(TypedDict):
+	child: "Missing"  # noqa: F821 - intentionally unresolvable
+
+
+class _Field:
+	def __init__(self, annotation, required=True, default=None, description=None):
+		self.annotation = annotation
+		self.default = default
+		self.description = description
+		self._required = required
+
+	def is_required(self) -> bool:
+		return self._required
+
+
+class Model:
+	"""A model."""
+
+	model_fields: typing.ClassVar[dict] = {
+		"name": _Field(str),
+		"age": _Field(int, required=False, default=7, description="Age in years"),
+		"legacy": _Field(str, required=False, default=object()),
+	}
+
+
+T = TypeVar("T")
+TBound = TypeVar("TBound", bound=int)
+TConstrained = TypeVar("TConstrained", int, str)
+UserId = NewType("UserId", int)
 
 
 class Node(TypedDict):
@@ -199,6 +255,134 @@ class ExampleTest(unittest.TestCase):
 		self.assertIsNone(example(Any))
 		self.assertIsNone(example(Unsupported))
 		self.assertIsNone(example(None))
+
+
+class PydanticModelTest(unittest.TestCase):
+	def test_pydantic_like_models_become_components(self) -> None:
+		builder = SchemaBuilder()
+		self.assertEqual(builder.build(Model), {"$ref": "#/components/schemas/Model"})
+
+		component = builder.schemas["Model"]
+		self.assertEqual(component["required"], ["name"])
+		self.assertEqual(
+			component["properties"]["age"],
+			{"type": "integer", "description": "Age in years", "default": 7},
+		)
+		self.assertNotIn("default", component["properties"]["legacy"])
+
+	def test_pydantic_like_models_have_an_example(self) -> None:
+		self.assertEqual(example(Model), {"name": "string", "age": 7, "legacy": "string"})
+
+
+class ExampleEdgeTest(unittest.TestCase):
+	def test_no_example_without_an_annotation(self) -> None:
+		for annotation in (Any, object, inspect.Parameter.empty, "Missing", None):
+			self.assertIsNone(example(annotation))
+
+	def test_unions_without_a_usable_branch_have_no_example(self) -> None:
+		self.assertEqual(build(Unsupported | None), {"nullable": True})
+		self.assertIsNone(example(Unsupported | None))
+
+	def test_literal_and_annotated_examples(self) -> None:
+		self.assertEqual(example(Literal[Colour.RED]), "red")
+		self.assertEqual(build(Literal[Colour.RED]), {"enum": ["red"], "type": "string"})
+		self.assertEqual(example(Annotated[int, 5]), 0)
+		self.assertEqual(build(Annotated[int, 5]), {"type": "integer"})
+
+	def test_tuple_examples(self) -> None:
+		self.assertEqual(example(tuple[int, int]), [0, 0])
+		self.assertEqual(
+			build(tuple[int, int]),
+			{"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+		)
+
+	def test_bare_container_classes_have_empty_examples(self) -> None:
+		self.assertEqual(example(dict), {})
+		self.assertEqual(example(list), [])
+		self.assertEqual(example(MyDict), {})
+		self.assertEqual(example(MyList), [])
+		self.assertEqual(build(MyDict), {"type": "object"})
+		self.assertEqual(build(MyList), {"type": "array", "items": {}})
+
+	def test_type_vars_and_new_types(self) -> None:
+		self.assertIsNone(example(T))
+		self.assertEqual(example(TBound), 0)
+		self.assertEqual(example(UserId), 0)
+		self.assertEqual(build(T), {})
+		self.assertEqual(build(TBound), {"type": "integer"})
+		self.assertEqual(
+			build(TConstrained),
+			{"anyOf": [{"type": "integer"}, {"type": "string"}]},
+		)
+		self.assertEqual(build(UserId), {"type": "integer"})
+
+	def test_empty_and_mixed_enums(self) -> None:
+		self.assertIsNone(example(Empty))
+		builder = SchemaBuilder()
+		builder.build(Empty)
+		self.assertEqual(builder.schemas["Empty"], {"title": "Empty", "enum": []})
+
+		builder = SchemaBuilder()
+		builder.build(Mixed)
+		self.assertEqual(builder.schemas["Mixed"], {"title": "Mixed", "enum": [1, "text"]})
+
+	def test_enum_values_of_an_unsupported_type_keep_no_type(self) -> None:
+		class Objects(enum.Enum):
+			A = (1, 2)
+
+		builder = SchemaBuilder()
+		builder.build(Objects)
+		self.assertEqual(builder.schemas["Objects"], {"title": "Objects", "enum": [(1, 2)]})
+		self.assertEqual(example(Objects), (1, 2))
+
+	def test_class_references_and_unknown_generics_are_diagnosed(self) -> None:
+		builder = SchemaBuilder()
+		self.assertEqual(builder.build(type[Item]), {})
+		self.assertTrue(any("Class references" in item for item in builder.diagnostics))
+
+		builder = SchemaBuilder()
+		self.assertEqual(builder.build(typing.Callable[[], None]), {})
+		self.assertTrue(any("Unsupported generic" in item for item in builder.diagnostics))
+
+	def test_unresolved_string_annotation_is_diagnosed(self) -> None:
+		builder = SchemaBuilder()
+		self.assertEqual(builder.build("Missing"), {})
+		self.assertTrue(any("Unresolved annotation" in item for item in builder.diagnostics))
+
+	def test_dataclasses_with_a_factory_and_a_default(self) -> None:
+		builder = SchemaBuilder()
+		builder.build(Bag)
+		component = builder.schemas["Bag"]
+
+		self.assertEqual(component["properties"]["items"], {"type": "array", "items": {"type": "integer"}})
+		self.assertEqual(component["properties"]["label"], {"type": "string", "default": "bag"})
+		self.assertEqual(component.get("required", []), [])
+		self.assertEqual(example(Bag), {"items": [0], "label": "bag"})
+
+	def test_unresolved_forward_references_are_diagnosed(self) -> None:
+		builder = SchemaBuilder()
+		builder.build(Broken)
+
+		self.assertEqual(builder.schemas["Broken"]["properties"]["child"], {})
+		self.assertTrue(builder.diagnostics)
+
+
+class NamingTest(unittest.TestCase):
+	def test_add_named_keeps_names_unique(self) -> None:
+		builder = SchemaBuilder()
+		first = builder.add_named("Thing", {"type": "object"})
+		second = builder.add_named("Thing", {"type": "array"})
+		again = builder.add_named("Thing", {"type": "object"})
+
+		self.assertEqual(first["$ref"], "#/components/schemas/Thing")
+		self.assertEqual(second["$ref"], "#/components/schemas/Thing2")
+		self.assertEqual(again["$ref"], "#/components/schemas/Thing")
+
+	def test_json_default(self) -> None:
+		self.assertEqual(SchemaBuilder.json_default(Colour.RED), "red")
+		self.assertIsNone(SchemaBuilder.json_default(object()))
+		self.assertIsNone(SchemaBuilder.json_default(None))
+		self.assertEqual(SchemaBuilder.json_default(2.5), 2.5)
 
 
 if __name__ == "__main__":

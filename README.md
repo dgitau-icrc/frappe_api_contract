@@ -142,14 +142,20 @@ Full guide: [docs/swagger.md](docs/swagger.md).
 ## Tests
 
 ```bash
-bench --site test_site run-tests --app frappe_api_contract     # in a bench
-python -m unittest discover -s frappe_api_contract/tests -t .  # standalone, with the frappe stub
+bench --site test_site run-tests --app frappe_api_contract --coverage  # in a bench
+coverage run -m unittest discover -s frappe_api_contract/tests -t .    # standalone, with the frappe stub
+coverage report                                                       # fails below 95%
 ```
 
 The suite is database-free. It covers discovery and both scopes, DocType controller methods,
 annotations and examples, OpenAPI structure and validation, TypeScript generation and
 validation, both commands (including the frontend check in `compare`), check mode, `oasdiff`,
 and the `/swagger` context.
+
+CI runs it twice: the full bench in `.github/workflows/ci.yml` (with a fixture contract
+through both commands) and the standalone suite in `.github/workflows/unit.yml`, beside a
+static check of the `/swagger` page. [CONTRIBUTING.md](CONTRIBUTING.md#continuous-integration)
+lists every workflow.
 
 ## Documentation
 

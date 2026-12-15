@@ -149,6 +149,13 @@ class RunCheckTest(unittest.TestCase):
 
 		self.assertIn("invalid spec", str(raised.exception))
 
+	def test_a_failing_oasdiff_invocation_is_reported(self) -> None:
+		with mock.patch.object(oasdiff.subprocess, "run", side_effect=OSError("boom")):
+			with self.assertRaises(ContractError) as raised:
+				run_breaking_change_check(self.baseline, self.revision)
+
+		self.assertIn("Failed to run", str(raised.exception))
+
 
 if __name__ == "__main__":
 	unittest.main()

@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import io
 import sys
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
+
+import frappe
 
 from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.generator.discovery import discover, discover_endpoints
@@ -286,6 +291,144 @@ class ApplicationDiscoveryTest(unittest.TestCase):
 		self.assertNotIn("patched", functions)
 		self.assertNotIn("tested", functions)
 		self.assertNotIn("unreachable", {method.method for method in result.controller_methods})
+
+
+class DiscoveryEdgeTest(unittest.TestCase):
+	def setUp(self) -> None:
+		reset_frappe_stub()
+		self.console = Console(verbose=True)
+
+	def test_syntax_errors_are_reported(self) -> None:
+		with ApiPackage({"broken.py": "def no(:\n"}) as package:
+			with self.assertRaises(ContractError) as raised:
+				discover_endpoints(package.api_folder, package.app, self.console)
+
+		self.assertIn("Cannot parse", str(raised.exception))
+
+	def test_a_folder_that_is_not_a_package_is_rejected(self) -> None:
+		with ApiPackage({"sample.py": SAMPLE}) as package:
+			loose = package.package / "loose"
+			loose.mkdir()
+			(loose / "module.py").write_text("", encoding="utf-8")
+
+			with self.assertRaises(ContractError) as raised:
+				discover_endpoints(loose, package.app, self.console)
+
+		self.assertIn("not an importable Python package", str(raised.exception))
+
+	def test_non_literal_and_invalid_methods_fall_back_to_the_defaults(self) -> None:
+		source = """
+import frappe
+
+METHODS = ["POST"]
+
+
+@frappe.whitelist(methods=METHODS)
+def dynamic() -> None:
+	...
+
+
+@frappe.whitelist(methods=["TRACE", 1])
+def invalid() -> None:
+	...
+"""
+		output = io.StringIO()
+		with ApiPackage({"sample.py": source}) as package, redirect_stdout(output):
+			endpoints = {
+				endpoint.function: endpoint
+				for endpoint in discover_endpoints(package.api_folder, package.app, self.console)
+			}
+
+		self.assertEqual(endpoints["dynamic"].http_methods, ("POST",))
+		self.assertEqual(endpoints["invalid"].http_methods, ())
+		self.assertEqual(output.getvalue().count("methods= is not a literal"), 2)
+
+	def test_functions_not_registered_by_frappe_are_skipped(self) -> None:
+		class NoAdd(set):
+			def add(self, item) -> None:
+				pass
+
+		output = io.StringIO()
+		with ApiPackage({"sample.py": SAMPLE}) as package:
+			with (
+				mock.patch.object(frappe, "whitelisted", NoAdd()),
+				redirect_stdout(output),
+				self.assertRaises(ContractError) as raised,
+			):
+				discover_endpoints(package.api_folder, package.app, self.console)
+
+		self.assertIn("No whitelisted APIs", str(raised.exception))
+		self.assertIn("Skipping demo_app.api.sample.list_items", output.getvalue())
+
+	def test_unresolvable_annotations_are_documented_as_open(self) -> None:
+		source = """
+import frappe
+
+
+@frappe.whitelist()
+def broken(value: "Missing") -> None:
+	...
+"""
+		output = io.StringIO()
+		with ApiPackage({"sample.py": source}) as package, redirect_stdout(output):
+			endpoints = discover_endpoints(package.api_folder, package.app, self.console)
+
+		self.assertEqual(endpoints[0].parameters[0].annotation, "Missing")
+		self.assertIn("Could not resolve annotations", output.getvalue())
+
+	def test_a_whitelisted_function_in_the_api_package_init_is_documented(self) -> None:
+		source = """
+import frappe
+
+
+@frappe.whitelist()
+def root_api() -> None:
+	...
+"""
+		with ApiPackage({"__init__.py": source}) as package:
+			endpoints = discover_endpoints(package.api_folder, package.app, self.console)
+
+		self.assertEqual([endpoint.module for endpoint in endpoints], ["demo_app.api"])
+
+
+class ApplicationDiscoveryEdgeTest(unittest.TestCase):
+	def setUp(self) -> None:
+		reset_frappe_stub()
+		self.console = Console()
+
+	def controller_files(self, folder: str, meta: str | None = None) -> dict:
+		return {
+			"module/__init__.py": "",
+			"module/doctype/__init__.py": "",
+			f"module/doctype/{folder}/__init__.py": "",
+			f"module/doctype/{folder}/{folder}.json": meta if meta is not None else '{"name": "Task"}',
+			f"module/doctype/{folder}/{folder}.py": CONTROLLER,
+		}
+
+	def test_a_controller_that_is_missing_after_import_is_reported(self) -> None:
+		files = self.controller_files("task")
+		files["module/doctype/task/task.py"] = f"{CONTROLLER}\ndel Task\n"
+
+		with ApiPackage({}, extra=files) as package:
+			with self.assertRaises(ContractError) as raised:
+				discover(package.package, package.app, self.console, include_controller_methods=True)
+
+		self.assertIn("is not defined after importing", str(raised.exception))
+
+	def test_an_invalid_doctype_json_falls_back_to_the_folder_name(self) -> None:
+		with ApiPackage({}, extra=self.controller_files("my_task", "not json")) as package:
+			result = discover(package.package, package.app, self.console, include_controller_methods=True)
+
+		self.assertEqual({method.doctype for method in result.controller_methods}, {"My Task"})
+
+	def test_a_missing_doctype_json_falls_back_to_the_folder_name(self) -> None:
+		files = self.controller_files("my_task")
+		files.pop("module/doctype/my_task/my_task.json")
+
+		with ApiPackage({}, extra=files) as package:
+			result = discover(package.package, package.app, self.console, include_controller_methods=True)
+
+		self.assertEqual({method.doctype for method in result.controller_methods}, {"My Task"})
 
 
 if __name__ == "__main__":

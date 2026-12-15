@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import os
@@ -11,7 +12,15 @@ from pathlib import Path
 from unittest import mock
 
 from frappe_api_contract.exceptions import ContractError
-from frappe_api_contract.generator.pipeline import ContractRequest, run
+from frappe_api_contract.generator.pipeline import (
+	ContractRequest,
+	Specification,
+	_publish_to_site,
+	_write_specification,
+	_write_typescript,
+	app_version,
+	run,
+)
 from frappe_api_contract.tests.support import (
 	ApiPackage,
 	install_fake_openapi_typescript,
@@ -265,6 +274,84 @@ class CheckModeTest(unittest.TestCase):
 
 		self.assertEqual(code, 1)  # the declarations were never generated in this test
 		self.assertIn("[PASS] DocType controller methods (1 method(s))", output)
+
+	def test_verbose_check_lists_changed_stale_files_and_the_first_difference(self) -> None:
+		self.generate()
+		self.typescript_file.write_text("// stale\n", encoding="utf-8")
+		stale = self.typescript_folder / "removed.ts"
+		stale.write_text("export {};\n", encoding="utf-8")
+		request = dataclasses.replace(self.request(check=True), console=Console(verbose=True))
+
+		output = io.StringIO()
+		with redirect_stdout(output):
+			code = run(request)
+
+		report = output.getvalue()
+		self.assertEqual(code, 1)
+		self.assertIn("changed: sample.ts", report)
+		self.assertIn("stale:   removed.ts", report)
+		self.assertIn("committed sample.ts", report)
+
+	def test_an_unwritable_site_copy_is_reported(self) -> None:
+		blocker = self.root / "blocked"
+		blocker.write_text("", encoding="utf-8")
+		request = dataclasses.replace(
+			self.request(check=False),
+			site_spec_file=blocker / "openapi" / "demo_app.json",
+		)
+
+		with self.assertRaises(ContractError) as raised:
+			run(request)
+
+		self.assertIn("Cannot publish the contract", str(raised.exception))
+
+	def test_an_unwritable_spec_file_is_reported(self) -> None:
+		blocker = self.root / "blocked"
+		blocker.write_text("", encoding="utf-8")
+		request = dataclasses.replace(
+			self.request(check=False, site=False, frontend=False),
+			spec_file=blocker / "openapi.json",
+		)
+
+		with self.assertRaises(ContractError) as raised:
+			run(request)
+
+		self.assertIn("Cannot write the specification", str(raised.exception))
+
+	def test_optional_outputs_are_skipped_when_absent(self) -> None:
+		specification = Specification(
+			text="{}",
+			endpoints=(),
+			controller_methods=(),
+			modules=(),
+			module_prefix=None,
+			diagnostics=(),
+		)
+		request = self.request(check=False)
+
+		_write_typescript(dataclasses.replace(request, typescript_folder=None), specification)
+		_publish_to_site(dataclasses.replace(request, site_spec_file=None), specification)
+		_write_specification(dataclasses.replace(request, spec_file=None), specification)
+
+	def test_no_declarations_to_generate_is_reported(self) -> None:
+		specification = Specification(
+			text="{}",
+			endpoints=(),
+			controller_methods=(),
+			modules=(),
+			module_prefix=None,
+			diagnostics=(),
+		)
+
+		output = io.StringIO()
+		with redirect_stdout(output):
+			_write_typescript(self.request(check=False), specification)
+
+		self.assertIn("the TypeScript declarations are skipped", output.getvalue())
+		self.assertFalse(self.typescript_folder.exists())
+
+	def test_app_version_falls_back_when_the_app_cannot_be_imported(self) -> None:
+		self.assertEqual(app_version("frappe_api_contract_missing_app"), "0.0.0")
 
 
 if __name__ == "__main__":

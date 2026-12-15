@@ -1,22 +1,36 @@
 name: CI
 
+# develop is the development line, main the stable one: both are watched, and
+# every pull request runs either way. No version branches.
 on:
   push:
     branches:
       - develop
+      - main
   pull_request:
+  # Nightly against the head of Frappe's version-16: a Frappe release that breaks the app fails here first
+  schedule:
+    - cron: "0 3 * * *"
 
 concurrency:
-  group: develop-frappe_api_contract-${{ github.event.number }}
+  group: ci-frappe-api-contract-${{ github.event.number || github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Every action is pinned to a commit, as in linter.yml. The bench setup, with
+# its bench release and Frappe branch, is .github/actions/setup-site.
 
 jobs:
   tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     strategy:
       fail-fast: false
     name: Server
 
+    # The services setup-site expects. unit.yml declares none: it needs no site
     services:
       redis-cache:
         image: redis:alpine
@@ -36,79 +50,43 @@ jobs:
 
     steps:
       - name: Clone
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Find tests
         run: |
           echo "Finding tests"
           grep -rn "def test" > /dev/null
 
-      - name: Setup Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.14'
-
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          check-latest: true
-
-      - name: Cache pip
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-${{ hashFiles('**/*requirements.txt', '**/pyproject.toml', '**/setup.py', '**/setup.cfg') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-
-            ${{ runner.os }}-
-
-      - name: Get yarn cache directory path
-        id: yarn-cache-dir-path
-        run: 'echo "dir=$(yarn cache dir)" >> $GITHUB_OUTPUT'
-
-      - uses: actions/cache@v4
-        id: yarn-cache
-        with:
-          path: ${{ steps.yarn-cache-dir-path.outputs.dir }}
-          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-yarn-
-
-      - name: Install MariaDB Client
-        run: |
-          sudo apt update
-          sudo apt-get install mariadb-client
-
-      - name: Setup
-        run: |
-          pip install frappe-bench
-          bench init --skip-redis-config-generation --skip-assets --python "$(which python)" ~/frappe-bench
-
-      - name: Install
-        working-directory: /home/runner/frappe-bench
-        run: |
-          bench get-app frappe_api_contract $GITHUB_WORKSPACE
-          bench setup requirements --dev
-          bench new-site --db-root-password root --admin-password admin test_site
-          bench --site test_site install-app frappe_api_contract
-          bench build
-        env:
-          CI: 'Yes'
+      # The bench, frappe_api_contract on test_site, and the app's Node tooling
+      - name: Set up the test site
+        uses: ./.github/actions/setup-site
 
       - name: Run Tests
         working-directory: /home/runner/frappe-bench
         run: |
           bench --site test_site set-config allow_tests true
-          bench --site test_site run-tests --app frappe_api_contract
+          bench --site test_site run-tests --app frappe_api_contract --coverage
         env:
           TYPE: server
 
-      - name: Install contract tooling
-        working-directory: /home/runner/frappe-bench/apps/frappe_api_contract
-        run: yarn install --frozen-lockfile
+      # On a push only: the scheduled static analysis of the branch reads this
+      # report for the same commit. Paths become relative to the repository.
+      - name: Make the coverage paths relative
+        if: github.event_name == 'push'
+        working-directory: /home/runner/frappe-bench
+        run: sed -i -E 's#<source>[^<]*</source>#<source>.</source>#' sites/coverage.xml
 
-      - name: Generate API contract
+      - name: Publish the coverage report
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: /home/runner/frappe-bench/sites/coverage.xml
+          if-no-files-found: error
+
+      # The commands this app installs, run against the fixture API: the site
+      # copy and the TypeScript declarations prove generation end to end.
+      - name: Generate a fixture contract
         working-directory: /home/runner/frappe-bench
         run: |
           mkdir -p /tmp/contract-frontend
@@ -133,3 +111,14 @@ jobs:
               sys.exit("missing TypeScript declarations")
           print(f"contract ok: {len(spec['paths'])} endpoint(s)")
           PY
+
+      # The same artifacts, through the check mode: a second generation must
+      # match the first, and --check must not write anything.
+      - name: Check the generated declarations
+        working-directory: /home/runner/frappe-bench
+        run: |
+          bench --site test_site generate-api-contract \
+            --app frappe_api_contract \
+            --api-folder frappe_api_contract/tests/fixtures/api \
+            --frontend-folder /tmp/contract-frontend \
+            --check

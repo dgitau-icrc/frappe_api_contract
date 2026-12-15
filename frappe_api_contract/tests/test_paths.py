@@ -69,6 +69,23 @@ class AppResolutionTest(unittest.TestCase):
 
 		self.assertIn("does not exist", str(raised.exception))
 
+	def test_apps_folder_is_used_when_frappe_cannot_list_apps(self) -> None:
+		with (
+			mock.patch.object(frappe, "get_installed_apps", side_effect=RuntimeError("no site")),
+			mock.patch.object(frappe, "get_all_apps", side_effect=RuntimeError("no apps.txt")),
+		):
+			self.assertEqual(paths._available_apps(), ["demo_app"])
+
+	def test_no_apps_folder_means_no_apps(self) -> None:
+		bench = Path(self._temporary.name) / "empty"
+		bench.mkdir()
+		with (
+			mock.patch.object(frappe, "get_installed_apps", side_effect=RuntimeError("no site")),
+			mock.patch.object(frappe, "get_all_apps", side_effect=RuntimeError("no apps.txt")),
+			mock.patch.object(frappe.utils, "get_bench_path", return_value=str(bench)),
+		):
+			self.assertEqual(paths._available_apps(), [])
+
 
 class ApiFolderTest(unittest.TestCase):
 	def setUp(self) -> None:
@@ -103,6 +120,19 @@ class ApiFolderTest(unittest.TestCase):
 		with self.assertRaises(ContractError) as raised:
 			paths.resolve_api_folder(str(empty), self.app)
 		self.assertIn("No Python modules", str(raised.exception))
+
+	def test_rejects_a_file(self) -> None:
+		target = self.api_folder / "module.py"
+		target.write_text("", encoding="utf-8")
+		with self.assertRaises(ContractError) as raised:
+			paths.resolve_api_folder(str(target), self.app)
+		self.assertIn("not a directory", str(raised.exception))
+
+	def test_rejects_an_unreadable_folder(self) -> None:
+		with mock.patch.object(paths.os, "access", return_value=False):
+			with self.assertRaises(ContractError) as raised:
+				paths.resolve_api_folder(str(self.api_folder), self.app)
+		self.assertIn("not readable", str(raised.exception))
 
 	def test_rejects_folder_outside_the_application_package(self) -> None:
 		outside = self.bench / "other_app"
@@ -147,6 +177,15 @@ class FrontendPathTest(unittest.TestCase):
 		with self.assertRaises(ContractError) as raised:
 			paths.resolve_frontend_folder("frontend", self.app)
 		self.assertIn("Frontend folder does not exist", str(raised.exception))
+
+	def test_unreadable_frontend_folder_is_rejected(self) -> None:
+		frontend = self.root / "frontend"
+		frontend.mkdir()
+		with mock.patch.object(paths.os, "access", return_value=False):
+			with self.assertRaises(ContractError) as raised:
+				paths.resolve_frontend_folder("frontend", self.app)
+
+		self.assertIn("not readable", str(raised.exception))
 
 	def test_default_typescript_output(self) -> None:
 		frontend = self.root / "frontend"
