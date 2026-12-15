@@ -303,6 +303,58 @@ class CommandTest(unittest.TestCase):
 		self.assertIn("new-required-request-parameter status", result.output)
 		self.assertIn("Breaking API changes detected against 'HEAD'", result.output)
 
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_fails_with_an_explicit_fail_on_err(self) -> None:
+		self.commit()
+		(self.package.api_folder / "sample.py").write_text(BREAKING_SAMPLE, encoding="utf-8")
+		sys.modules.pop("demo_app.api.sample", None)
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+			fail_on="ERR",
+		)
+
+		self.assertEqual(result.exit_code, 1, result.output)
+		self.assertIn("new-required-request-parameter status", result.output)
+		self.assertIn("oasdiff --fail-on ERR", result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_passes_fail_on_to_oasdiff(self) -> None:
+		self.commit()
+		record = Path(self._temporary.name) / "arguments.txt"
+		recorder = Path(self._temporary.name) / "recording-oasdiff"
+		recorder.write_text(
+			f'#!/bin/sh\nprintf "%s\\n" "$@" > "{record}"\nexit 0\n',
+			encoding="utf-8",
+		)
+		recorder.chmod(0o755)
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=recorder,
+			fail_on="WARN",
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		arguments = record.read_text(encoding="utf-8").splitlines()
+		self.assertIn("breaking", arguments)
+		self.assertEqual(arguments[arguments.index("--fail-on") + 1], "WARN")
+		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+
+	def test_compare_rejects_an_unknown_fail_on_level(self) -> None:
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			fail_on="INFO",
+		)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("Invalid value", result.output)
+
 	def test_unknown_app_is_a_command_error(self) -> None:
 		result = self.invoke(app="missing_app", api_folder=self.package.api_folder)
 

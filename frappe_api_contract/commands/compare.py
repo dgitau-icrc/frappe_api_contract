@@ -47,7 +47,10 @@ CURRENT_FILENAME = "current.json"
 	type=click.Choice(["ERR", "WARN"]),
 	default="ERR",
 	show_default=True,
-	help="Lowest oasdiff severity that fails the comparison.",
+	help=(
+		"Lowest oasdiff severity that fails the comparison: ERR (definite breaking "
+		"changes, the default) or WARN (also changes oasdiff cannot confirm)."
+	),
 )
 @click.option(
 	"--frontend-folder",
