@@ -44,10 +44,13 @@ bench --site dev.localhost install-app frappe_api_contract
 ```
 
 No Python dependencies of its own; it never installs global packages and never edits another
-project's manifest. Breaking-change detection calls the external `oasdiff` CLI, which this app
-does not install: install it once (see below) or point at an existing binary.
+project's manifest. Breaking-change detection needs the external `oasdiff` CLI: the command
+downloads the release pinned in `pyproject.toml` into `<bench>/.tools` (checksum verified) the
+first time it runs, so there is no manual step. `--oasdiff PATH` or `$OASDIFF_BIN` reuse an
+existing binary, and `OASDIFF_AUTO_INSTALL=0` turns the download off.
 
 ```bash
+# optional: install it yourself instead of letting the command do it
 go install github.com/oasdiff/oasdiff@latest     # into $(go env GOPATH)/bin
 oasdiff --version                                # proves the installation
 ```
@@ -61,7 +64,7 @@ Alternatively unpack a release from
 | Frappe framework     | everything                  | the bench                                                      |
 | `openapi-typescript` | TypeScript declarations     | this app (`yarn install`)                                      |
 | `prettier`           | formatting the declarations | the frontend folder's own install                              |
-| `oasdiff`            | breaking-change detection   | installed separately (`go install`, a release, `<bench>/.tools`), or `--oasdiff PATH` / `$OASDIFF_BIN` |
+| `oasdiff`            | breaking-change detection   | automatic into `<bench>/.tools`, pinned in `pyproject.toml`; or `--oasdiff PATH` / `$OASDIFF_BIN` |
 | Swagger UI assets    | the `/swagger` page         | `yarn build:swagger` (falls back to the pinned CDN)            |
 
 ## Contract generation
@@ -170,12 +173,12 @@ the checkout tracks:
 bench compare-api-contract --app ucm --api-folder ucm/api --revision upstream/develop
 ```
 
-The command verifies `oasdiff` runs (`oasdiff --version`) before it compares, and stops with
-install guidance when it is missing or unusable. Point at an existing binary with
-`--oasdiff PATH` or `$OASDIFF_BIN`; otherwise it is looked up on `PATH`, then in `$GOBIN`,
+The command installs `oasdiff` into `<bench>/.tools` from the release pinned in
+`pyproject.toml` (`[tool.frappe-api-contract]`) when it is not already available, then runs
+`oasdiff --version` to prove the binary works before comparing. Point at an existing binary
+with `--oasdiff PATH` or `$OASDIFF_BIN`; otherwise it is looked up on `PATH`, then in `$GOBIN`,
 `<bench>/.tools`, `<bench>/env/bin`, `~/go/bin`, `~/.local/bin`, `/usr/local/bin` and
-`/usr/bin`. `pyproject.toml` (`[tool.frappe-api-contract]`) records it as an external
-dependency, because it is a Go binary and `pip`/bench cannot install it.
+`/usr/bin`. Set `OASDIFF_AUTO_INSTALL=0` to forbid the download on an air-gapped bench.
 
 Options and CI usage: [docs/commands.md](docs/commands.md#compare-api-contract),
 [docs/ci.md](docs/ci.md).

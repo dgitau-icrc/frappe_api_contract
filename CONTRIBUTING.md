@@ -28,9 +28,10 @@ bench --site dev.localhost compare-api-contract \
 ```
 
 `compare-api-contract` defaults to the branch the checkout tracks (`git status` names it), so
-pass `--revision <ref>` to compare against something else. It needs the external `oasdiff`
-CLI, which the app does not install: `go install github.com/oasdiff/oasdiff@latest` (or a
-release unpacked onto `PATH`), then check it with `oasdiff --version`.
+pass `--revision <ref>` to compare against something else. The first run installs the pinned
+`oasdiff` into `<bench>/.tools` (checksum verified) and checks it with `oasdiff --version`, so
+nothing has to be installed by hand; an air-gapped bench installs it itself and sets
+`OASDIFF_BIN` with `OASDIFF_AUTO_INSTALL=0`.
 
 `/swagger` shows the published contract. After editing the page, run
 `yarn build:swagger` if you want the bundled assets instead of the CDN.

@@ -104,7 +104,7 @@ def compare_api_contract(
 		initialized = True
 
 	try:
-		tool = verify(oasdiff_binary)
+		tool = verify(oasdiff_binary, console)
 		console.detail(f"Comparing with {tool.path} ({tool.version})")
 		if site:
 			connect_site(console)
