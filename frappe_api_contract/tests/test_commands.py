@@ -57,6 +57,16 @@ def ping(status: str) -> str:
 	return "pong"
 '''
 
+CHANGED_SAMPLE = '''
+import frappe
+
+
+@frappe.whitelist()
+def ping(status: str = "ok") -> str:
+	"""Ping."""
+	return "pong"
+'''
+
 APPLICATION_FILES = {
 	"module/__init__.py": "",
 	"module/tools.py": '''
@@ -199,18 +209,37 @@ class CommandTest(unittest.TestCase):
 		self.assertIn("Nothing to write", result.output)
 		self.assertFalse((self.package.root / "openapi").exists())
 
-	def test_frontend_defaults_to_the_app_frontend_folder(self) -> None:
+	def test_frontend_folder_receives_the_declarations(self) -> None:
 		frontend = self.package.root / "frontend"
 		frontend.mkdir()
 		tools = Path(self._temporary.name) / "tools"
 		install_fake_openapi_typescript(tools)
 
 		with mock.patch("frappe_api_contract.generator.typescript.tool_root", return_value=tools):
-			result = self.invoke(app=self.package.app, api_folder=self.package.api_folder)
+			result = self.invoke(
+				app=self.package.app,
+				api_folder=self.package.api_folder,
+				frontend_folder="frontend",
+			)
 
 		self.assertEqual(result.exit_code, 0, result.output)
 		self.assertTrue((frontend / "src" / "types" / "api" / "sample.ts").is_file())
 		self.assertTrue((frontend / "src" / "types" / "api" / "index.ts").is_file())
+
+	def test_without_a_frontend_folder_no_declarations_are_written(self) -> None:
+		frontend = self.package.root / "frontend"
+		frontend.mkdir()
+
+		result = self.invoke(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			verbose=True,
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("No --frontend-folder", result.output)
+		self.assertTrue(self.published().is_file())
+		self.assertFalse((frontend / "src").exists())
 
 	def test_relative_api_folder_is_taken_from_the_app_root(self) -> None:
 		result = self.invoke(app=self.package.app, api_folder=f"{self.package.package.name}/api")
@@ -232,7 +261,12 @@ class CommandTest(unittest.TestCase):
 		install_fake_openapi_typescript(tools)
 
 		with mock.patch("frappe_api_contract.generator.typescript.tool_root", return_value=tools):
-			result = self.invoke(app=self.package.app, api_folder=self.package.api_folder, check=True)
+			result = self.invoke(
+				app=self.package.app,
+				api_folder=self.package.api_folder,
+				frontend_folder="frontend",
+				check=True,
+			)
 
 		self.assertEqual(result.exit_code, 1, result.output)
 		self.assertIn("[FAIL] TypeScript declarations are missing", result.output)
@@ -291,6 +325,94 @@ class CommandTest(unittest.TestCase):
 		self.assertEqual(result.exit_code, 0, result.output)
 		self.assertIn("No breaking API changes against 'HEAD'", result.output)
 
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_validates_the_frontend_declarations(self) -> None:
+		self.commit()
+		frontend = self.package.root / "frontend"
+		frontend.mkdir()
+		tools = Path(self._temporary.name) / "tools"
+		install_fake_openapi_typescript(tools)
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		with mock.patch("frappe_api_contract.generator.typescript.tool_root", return_value=tools):
+			generated = self.invoke(
+				app=self.package.app,
+				api_folder=self.package.api_folder,
+				frontend_folder="frontend",
+			)
+			self.assertEqual(generated.exit_code, 0, generated.output)
+
+			result = self.invoke_compare(
+				app=self.package.app,
+				api_folder=self.package.api_folder,
+				oasdiff=binary,
+				frontend_folder="frontend",
+			)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+		self.assertIn("[PASS] TypeScript declarations are up to date", result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_fails_when_the_frontend_declarations_are_stale(self) -> None:
+		self.commit()
+		frontend = self.package.root / "frontend"
+		frontend.mkdir()
+		tools = Path(self._temporary.name) / "tools"
+		install_fake_openapi_typescript(tools)
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		with mock.patch("frappe_api_contract.generator.typescript.tool_root", return_value=tools):
+			generated = self.invoke(
+				app=self.package.app,
+				api_folder=self.package.api_folder,
+				frontend_folder="frontend",
+			)
+			self.assertEqual(generated.exit_code, 0, generated.output)
+
+			(self.package.api_folder / "sample.py").write_text(CHANGED_SAMPLE, encoding="utf-8")
+			sys.modules.pop("demo_app.api.sample", None)
+
+			result = self.invoke_compare(
+				app=self.package.app,
+				api_folder=self.package.api_folder,
+				oasdiff=binary,
+				frontend_folder="frontend",
+			)
+
+		self.assertEqual(result.exit_code, 1, result.output)
+		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+		self.assertIn("[FAIL] TypeScript declarations are outdated", result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_reports_missing_frontend_declarations(self) -> None:
+		self.commit()
+		(self.package.root / "frontend").mkdir()
+		tools = Path(self._temporary.name) / "tools"
+		install_fake_openapi_typescript(tools)
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		with mock.patch("frappe_api_contract.generator.typescript.tool_root", return_value=tools):
+			result = self.invoke_compare(
+				app=self.package.app,
+				api_folder=self.package.api_folder,
+				oasdiff=binary,
+				frontend_folder="frontend",
+			)
+
+		self.assertEqual(result.exit_code, 1, result.output)
+		self.assertIn("[FAIL] TypeScript declarations are missing", result.output)
+
+	def test_compare_frontend_output_requires_a_frontend_folder(self) -> None:
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			frontend_output="src/client/api",
+		)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("--frontend-output needs --frontend-folder", result.output)
+
 	def test_the_site_is_optional_and_the_spec_file_is_written(self) -> None:
 		result = self.invoke(
 			sites=[],
@@ -307,34 +429,42 @@ class CommandTest(unittest.TestCase):
 		self.assertIn("Wrote the specification", result.output)
 		self.assertFalse(self.published().exists())
 
-	def test_without_a_site_and_without_output_it_reports_nothing_to_write(self) -> None:
+	def test_without_any_output_the_command_is_a_usage_error(self) -> None:
 		result = self.invoke(sites=[], app=self.package.app, api_folder=self.package.api_folder)
 
 		self.assertEqual(result.exit_code, 2, result.output)
-		self.assertIn("Nothing to write", result.output)
+		self.assertIn("Nothing to generate", result.output)
+		self.assertIn("--frontend-folder", result.output)
 
-	def test_skip_frontend_types_writes_the_specification_only(self) -> None:
-		frontend = self.package.root / "frontend"
-		frontend.mkdir()
-
-		result = self.invoke(
-			app=self.package.app,
-			api_folder=self.package.api_folder,
-			skip_frontend_types=True,
-		)
-
-		self.assertEqual(result.exit_code, 0, result.output)
-		self.assertTrue(self.published().is_file())
-		self.assertFalse((frontend / "src").exists())
-
-	def test_scope_app_documents_the_application_but_only_types_the_api_folder(self) -> None:
+	def test_frontend_only_generation_writes_no_json(self) -> None:
 		frontend = self.package.root / "frontend"
 		frontend.mkdir()
 		tools = Path(self._temporary.name) / "tools"
 		install_fake_openapi_typescript(tools)
 
 		with mock.patch("frappe_api_contract.generator.typescript.tool_root", return_value=tools):
-			result = self.invoke(app=self.package.app, scope="app")
+			result = self.invoke(
+				sites=[],
+				app=self.package.app,
+				api_folder=self.package.api_folder,
+				frontend_folder="frontend",
+			)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		declarations = frontend / "src" / "types" / "api"
+		self.assertTrue((declarations / "sample.ts").is_file())
+		self.assertIn("Generated TypeScript declarations", result.output)
+		self.assertNotIn("Wrote the specification", result.output)
+		self.assertFalse(self.published().exists())
+
+	def test_the_whole_application_is_documented_without_an_api_folder(self) -> None:
+		frontend = self.package.root / "frontend"
+		frontend.mkdir()
+		tools = Path(self._temporary.name) / "tools"
+		install_fake_openapi_typescript(tools)
+
+		with mock.patch("frappe_api_contract.generator.typescript.tool_root", return_value=tools):
+			result = self.invoke(app=self.package.app, frontend_folder="frontend")
 
 		self.assertEqual(result.exit_code, 0, result.output)
 		document = json.loads(self.published().read_text(encoding="utf-8"))
@@ -344,21 +474,19 @@ class CommandTest(unittest.TestCase):
 		self.assertEqual([(item["doctype"], item["method"]) for item in methods], [("Task", "complete")])
 
 		declarations = frontend / "src" / "types" / "api"
-		self.assertTrue((declarations / "sample.ts").is_file())
-		self.assertFalse((declarations / "module").exists())
+		self.assertTrue((declarations / "api" / "sample.ts").is_file())
+		self.assertTrue((declarations / "module" / "tools.ts").is_file())
+		self.assertFalse((declarations / "module" / "doctype").exists())
 
-	def test_scope_app_can_exclude_doctype_controller_methods(self) -> None:
+	def test_frontend_output_requires_a_frontend_folder(self) -> None:
 		result = self.invoke(
 			app=self.package.app,
-			scope="app",
-			exclude_doctype_methods=True,
-			skip_frontend_types=True,
+			api_folder=self.package.api_folder,
+			frontend_output="src/client/api",
 		)
 
-		self.assertEqual(result.exit_code, 0, result.output)
-		document = json.loads(self.published().read_text(encoding="utf-8"))
-		self.assertNotIn("/api/method/run_doc_method", document["paths"])
-		self.assertIn("/api/method/demo_app.module.tools.ping", document["paths"])
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("--frontend-output needs --frontend-folder", result.output)
 
 	def test_check_mode_never_writes_the_spec_file(self) -> None:
 		result = self.invoke(

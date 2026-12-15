@@ -484,12 +484,12 @@
 				<div class="empty">
 					<h2>No API contract has been published yet.</h2>
 					<p>Generate one from the bench, then reload this page:</p>
-					<pre><code>bench generate-api-contract --app &lt;app&gt; --api-folder &lt;package&gt;/api</code></pre>
+					<pre><code>bench generate-api-contract --app &lt;app&gt; --api-folder &lt;package&gt;/api --spec-file openapi.json</code></pre>
 					<p>To document every whitelisted method of the application, DocType controller methods included:</p>
-					<pre><code>bench generate-api-contract --app &lt;app&gt; --scope app</code></pre>
+					<pre><code>bench generate-api-contract --app &lt;app&gt; --spec-file openapi.json</code></pre>
 					<p>
-						Publishing is opt-in: without it the command writes the JSON
-						(<code>--spec-file</code>) and the frontend types only.
+						<code>--spec-file</code> writes the JSON to a file; pass
+						<code>--site</code> instead to publish it for this page.
 					</p>
 				</div>
 			{% elif selected %}

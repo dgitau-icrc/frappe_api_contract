@@ -9,7 +9,6 @@ import frappe.utils
 
 from frappe_api_contract.exceptions import ContractError
 
-DEFAULT_FRONTEND_FOLDER = "frontend"
 DEFAULT_FRONTEND_OUTPUT = Path("src/types/api")
 
 
@@ -100,12 +99,8 @@ def resolve_api_folder(value: str, app: AppPaths) -> Path:
 	return folder
 
 
-def resolve_frontend_folder(value: str | None, app: AppPaths) -> Path | None:
-	"""Resolve the frontend folder: ``<app root>/frontend`` by default, or any absolute path."""
-	if not value:
-		default = app.root / DEFAULT_FRONTEND_FOLDER
-		return default if default.is_dir() else None
-
+def resolve_frontend_folder(value: str, app: AppPaths) -> Path:
+	"""Resolve --frontend-folder: a path from the app root, or any absolute path."""
 	folder = resolve_input_path(value, app.root)
 	if not folder.is_dir():
 		raise ContractError(f"Frontend folder does not exist or is not a directory: {folder}")

@@ -133,13 +133,6 @@ class FrontendPathTest(unittest.TestCase):
 	def tearDown(self) -> None:
 		self._temporary.cleanup()
 
-	def test_frontend_defaults_to_the_app_frontend_folder(self) -> None:
-		self.assertIsNone(paths.resolve_frontend_folder(None, self.app))
-
-		frontend = self.root / "frontend"
-		frontend.mkdir()
-		self.assertEqual(paths.resolve_frontend_folder(None, self.app), frontend)
-
 	def test_frontend_relative_path_is_taken_from_the_app_root(self) -> None:
 		frontend = self.root / "frontend"
 		frontend.mkdir()

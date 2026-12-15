@@ -1,42 +1,18 @@
 # How the contract is generated
 
-The pipeline is one direction only:
+Discovery reads the code, the OpenAPI builder turns it into one document, validation rejects
+anything structurally invalid, and the document is either written (site or `--spec-file`)
+and/or sliced per module into TypeScript and formatted with the frontend's own prettier.
 
-```text
-Python source
-   |
-   v
-discovery        whitelisted functions, DocType controller methods, metadata, signatures
-   |
-   v
-OpenAPI builder  /api/method/<dotted.path>, run_doc_method, schemas, components
-   |
-   v
-validation       structure, references, unique operation ids
-   |
-   v
-sites/<site>/openapi/<app>.json   --spec-file   /swagger
-   |
-   v
-openapi-typescript (the per-module slice of the document)
-   |
-   v
-prettier (the frontend's own, its config and plugins)
-   |
-   v
-frontend/src/types/api/**/*.ts
-```
+The document is the single source of truth for the types: TypeScript is never generated from
+Python annotations directly, so the frontend cannot drift from the documented API.
 
-The OpenAPI document is the single source of truth for the types: TypeScript is never
-generated from Python annotations directly, so the frontend contract cannot drift from the
-documented backend API.
+## Scope and types
 
-## Scopes
+`--api-folder` is the hard boundary when you pass it: only `*.py` files below it are
+examined. It is what most applications need: a dedicated API package.
 
-`--scope api` (default) treats `--api-folder` as the hard boundary: only `*.py` files
-below it are examined. It is what most applications need: a dedicated API package.
-
-`--scope app` documents the whole application package:
+Omit `--api-folder` and the whole application package is documented:
 
 | Source                                              | Documented as |
 | --------------------------------------------------- | ------------- |
@@ -44,10 +20,10 @@ below it are examined. It is what most applications need: a dedicated API packag
 | Whitelisted methods of DocType controllers (`.../doctype/<doctype>/<doctype>.py`) | the shared `POST /api/method/run_doc_method` operation |
 | Everything else                                     | ignored |
 
-With `--scope app`, `--api-folder` is no longer scanned. It only tells the generator which
-modules may become TypeScript declarations: only modules inside the API folder are typed,
-everything else is JSON-only. That is why DocType controller methods never produce
-TypeScript.
+With `--frontend-folder`, the declarations mirror the documented folder: pass `--api-folder`
+and only that package is typed; omit it and every module with a module-level endpoint is
+typed. A DocType controller never produces a declaration, so DocType controller methods are
+always JSON-only. Without `--frontend-folder` nothing is typed at all.
 
 Tests (`tests/`, `test_*.py`), patches (`patches/`), translations, templates, public assets,
 `__pycache__` and `node_modules` are never scanned.
@@ -111,9 +87,8 @@ without inventing a URL that does not exist.
 - The document is validated before it is written (OpenAPI version, `info`, paths,
   parameters, request bodies, responses, unique operation ids, resolvable local `$ref`s,
   schema shapes). Generation fails instead of writing an invalid document.
-- The document is published to `sites/<site>/openapi/<app>.json`, which is what `/swagger`
-  serves, and is not written into the application repository. `--check` never writes that
-  copy, so CI stays read-only.
+- The document goes to `sites/<site>/openapi/<app>.json` (what `/swagger` serves) or to
+  `--spec-file`. Nothing is written implicitly, and `--check` writes neither.
 
 ## Supported annotations
 
@@ -151,59 +126,25 @@ path as its Python module:
 | `ucm/api/__init__.py` | `src/types/api/__init__.ts` |
 | — | `src/types/api/index.ts` |
 
-- The module name is taken from the endpoint, so the split follows `--api-folder` exactly;
-  a module with no whitelisted function produces no file, a nested package keeps its
-  directory. Nothing outside the API folder is typed, which is why `--scope app` documents
-  DocType controller methods in the JSON only.
-- Each file is produced by `openapi-typescript` from a per-module slice of the generated
-  document: only that module's paths, and only the component schemas those paths reference
-  (transitively). No file repeats the whole contract, and no `$ref` crosses files.
-- Every file (and `index.ts`) is then formatted with the prettier of the frontend folder —
-  its own `node_modules/.bin/prettier`, its `.prettierrc` and its plugins — so the committed
-  declarations are exactly what the frontend's `prettier --check` and pre-commit hook expect.
-  `--check` formats from the committed folder, so a verification run reproduces the same
-  output as a real one. Without a prettier in the frontend folder the files are written as
-  `openapi-typescript` emits them and a warning is printed; run the frontend's dependency
-  install first if its hooks format `src/types/api`.
-- `index.ts` re-exports every module under its own namespace, so a single import reaches
-  everything without name clashes:
-
-  ```ts
-  import type { user_access, reports_monthly } from "@/types/api";
-
-  type Paths = user_access.paths;                  // this module only
-  type Search = reports_monthly.operations["ucm_api_reports_monthly_get_get"];
-  ```
-
-- The folder is generated output: files of modules that no longer exist are deleted, so an
-  orphan never lingers. Only `*.ts` files inside the configured folder are touched.
-- Everything is still driven by the OpenAPI document — the split is a slice of it, never a
-  second generator.
-- `--skip-frontend-types` turns the whole step off, even when a frontend folder exists.
-
+- The module name is taken from the endpoint, so the split follows the documented folder
+  exactly; a module with no whitelisted function produces no file, a nested package keeps its
+  directory. DocType controller methods have no module endpoint, so they are always JSON
+  only.
+- Each file comes from a per-module slice of the document: that module's paths, and only the
+  schemas they reference (transitively). Nothing repeats the whole contract and no `$ref`
+  crosses files.
+- Every file (and the `index.ts` barrel that re-exports each module as a namespace) is
+  formatted with the frontend's own prettier and config, so the committed files are what the
+  frontend's `prettier --check` and hooks expect. Without a prettier there, the files are
+  written as `openapi-typescript` emits them and a warning says so.
+- The folder is generated output: files of modules that no longer exist are deleted. Only
+  `*.ts` files inside the configured folder are touched.
+- The step only runs when `--frontend-folder` is passed.
 
 ## Check mode
 
-`--check` runs the whole pipeline in memory and in a temporary directory. It never writes
-into the repository, never publishes to the site, never writes `--spec-file`, never creates
-output directories and never touches package files; the temporary directory is removed even
-when generation fails.
-
-```text
-API contract check
-
-[PASS] API discovery (12 endpoint(s))
-[PASS] DocType controller methods (4 method(s))
-[PASS] OpenAPI generation
-[PASS] OpenAPI validation
-[PASS] TypeScript declarations are up to date: apps/ucm/prot/src/types/api (14 file(s))
-
-Contract validation successful.
-```
-
-A difference is reported as `[FAIL] TypeScript declarations are outdated` (with the number
-of changed and stale files) or `[FAIL] TypeScript declarations are missing`, followed by a
-hint to regenerate; the command exits with status 1. `--verbose` lists the changed and stale
-files and shows the first diff. Without a frontend folder, or with `--skip-frontend-types`,
-the document is still generated and validated and the declarations are reported as skipped.
-
+`--check` runs the whole pipeline in memory and in a temporary directory: no repository
+write, no site publish, no `--spec-file`, no output directory. It exits `1` when the
+declarations are missing or differ, `--verbose` lists the changed and stale files, and
+without `--frontend-folder` it validates the document and reports the declarations as
+skipped.

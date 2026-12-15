@@ -1,181 +1,132 @@
+<!-- markdownlint-disable MD013 -->
+
 # Command reference
 
-`frappe_api_contract` adds two bench commands:
+| Command | Purpose |
+| ------- | ------- |
+| `generate-api-contract` | Build the contract, write the JSON and the TypeScript declarations. |
+| `compare-api-contract` | Fail on a breaking change against a git revision, and on stale declarations. |
 
-| Command                 | Purpose                                                            |
-| ----------------------- | ------------------------------------------------------------------ |
-| `generate-api-contract` | Discover APIs, build the OpenAPI document, write the declarations. |
-| `compare-api-contract`  | Fail on a breaking change against a git revision, using `oasdiff`. |
-
-Both accept `--verbose` to print discovery and generation diagnostics. Neither ever
-installs packages globally, edits another project's manifest, commits anything or writes
-into the application repository except the outputs you ask for.
-
-- [generate-api-contract](#generate-api-contract)
-- [compare-api-contract](#compare-api-contract)
+Both accept `--verbose`. `--site` is a bench option, not a command option; both commands work
+without one. Every relative path is read from the app root, `apps/<app>/`, never from the
+bench.
 
 ## generate-api-contract
 
 ```bash
-bench --site dev.localhost generate-api-contract --app ucm --api-folder ucm/api
+bench --site dev.localhost generate-api-contract --app ucm --api-folder ucm/api --frontend-folder prot
 bench generate-api-contract --app ucm --api-folder ucm/api --spec-file openapi.json
-bench generate-api-contract --app ucm --scope app --spec-file build/openapi.json
+bench generate-api-contract --app ucm --spec-file build/openapi.json
 ```
 
-```text
-Usage: bench generate-api-contract [OPTIONS]
+| Option | Default | Meaning |
+| ------ | ------- | ------- |
+| `--app` | **required** | Installed application to document. Prompted at a terminal, a usage error in CI. |
+| `--api-folder` | — | Scan only this folder. Omit it to document every whitelisted method of the application, DocType controller methods included. |
+| `--frontend-folder` | — | Write the declarations here. Omit it and no declarations are generated. |
+| `--frontend-output` | `src/types/api` | Folder inside the frontend that receives one `.ts` per module. Needs `--frontend-folder`. |
+| `--spec-file` | — | Write the JSON to this `.json` file. |
+| `--check` | off | Report whether the committed declarations are current; writes nothing, including no JSON. |
+| `--verbose` | off | Print discovery and generation diagnostics. |
 
-  Generate an OpenAPI specification for a Frappe application and TypeScript
-  declarations.
+### Where the output goes
 
-  The site is optional: with --site the specification is published to the site
-  for /swagger, without it only the files you ask for are written.
-```
+| Output | Written when |
+| ------ | ------------ |
+| `sites/<site>/openapi/<app>.json` | `bench --site` is used; this is what `/swagger` serves. |
+| `--spec-file` | Always when passed. `--check` never writes it. |
+| `<frontend>/src/types/api/**/*.ts` | `--frontend-folder` is passed. `--check` compares instead. |
 
-### Options
+One output is required when generating: `bench --site`, `--spec-file` or `--frontend-folder`
+(any combination). Without any of them the command stops before doing any work:
 
-| Option                    | Default        | Description |
-| ------------------------- | -------------- | ----------- |
-| `--app`                   | — (required)   | Installed Frappe application to document. |
-| `--scope [api\|app]`        | `api`          | `api` documents `--api-folder` only. `app` documents every whitelisted method of the application: every module-level function and, optionally, the DocType controller methods. |
-| `--api-folder`            | `<package>/api` | Directory scanned for API modules, from the app root. With `--scope app` it is **not** scanned: it only bounds which modules get TypeScript declarations. |
-| `--include-doctype-methods` / `--exclude-doctype-methods` | included | With `--scope app`, document the whitelisted methods of DocType controllers too. They appear in the JSON only, never as TypeScript. |
-| `--frontend-folder`       | `<app>/frontend` | Folder that receives the TypeScript declarations, from the app root, or an absolute path. |
-| `--frontend-output`       | `src/types/api` | Folder, relative to the frontend folder, that receives one `.ts` file per API module. |
-| `--skip-frontend-types`   | off            | Do not write the TypeScript declarations, even when a frontend folder exists. |
-| `--spec-file`             | —              | Also write the OpenAPI JSON document to this file, from the app root, or an absolute path. Must end in `.json`. |
-| `--check`                 | off            | Run the whole pipeline without writing anything and report whether the committed declarations are up to date. |
-| `--verbose`               | off            | Print discovery and generation diagnostics. |
+> `Nothing to generate. Pass --site <site>, --spec-file <path>, or --frontend-folder <path>.`
 
-### What gets written
+`--check` is the exception because it writes nothing and needs no output.
 
-| Output                             | Written when                                                |
-| ---------------------------------- | ----------------------------------------------------------- |
-| `sites/<site>/openapi/<app>.json`  | `--site` is passed and the site folder can be resolved. It is what `/swagger` serves. |
-| `--spec-file`                      | Always requested, with or without a site. `--check` never writes it. |
-| `frontend/src/types/api/**/*.ts`   | A frontend folder is resolved, an API folder exists and `--skip-frontend-types` is not passed. `--check` compares instead of writing. |
+### Paths
 
-When none of them applies the command stops with:
+| You pass | Resolved to (`--app ucm`) |
+| -------- | ------------------------- |
+| `--api-folder ucm/api` | `apps/ucm/ucm/api` |
+| `--api-folder` (omitted) | the whole `apps/ucm/ucm/` package |
+| `--spec-file build/contract.json` | `apps/ucm/build/contract.json` |
+| `--frontend-folder prot` | `apps/ucm/prot` |
+| `--frontend-folder /home/me/web` | `/home/me/web` |
+| `--frontend-output src/client/api` | `<frontend>/src/client/api` |
 
-> Nothing to write. Pass --site to publish the specification for /swagger, --spec-file to
-> write it to a file, or point --frontend-folder at a frontend to generate the TypeScript
-> declarations.
-
-### Path resolution
-
-Every relative path is read from the **application root**, `apps/<app>/`, never from the
-bench. Absolute paths are used as they are.
-
-For `--app ucm` (root `apps/ucm/`):
-
-| You pass                            | Resolved to                        |
-| ----------------------------------- | ---------------------------------- |
-| `--api-folder ucm/api`              | `apps/ucm/ucm/api`                 |
-| `--api-folder` (omitted)            | `ucm/api` if `apps/ucm/ucm/api` exists |
-| `--spec-file openapi.json`          | `apps/ucm/openapi.json`            |
-| `--spec-file build/contract.json`   | `apps/ucm/build/contract.json`     |
-| `--frontend-folder prot`            | `apps/ucm/prot`                    |
-| `--frontend-folder /home/me/web`    | `/home/me/web` (outside the app)   |
-| `--frontend-output src/client/api`  | `<frontend>/src/client/api`        |
-
-A path inside the app is therefore passed from its base: `prot`, `frontend`, `ucm/api`.
-Never `apps/ucm/prot` or `apps/ucm/ucm/api`, which would be read as `apps/ucm/apps/ucm/...`.
-
-Constraints:
-
-- The API folder has to stay inside the app's Python package, because that is what makes
-  the dotted import paths resolvable. With `--scope app` no API folder is needed at all.
-- `--frontend-output` is a folder, not a `.ts` file, and cannot escape the frontend folder.
-- `--spec-file` must be a `.json` file and cannot be an existing directory.
-- The app has to be importable or present at `<bench>/apps/<app>/<app>`; a site is not
-  required for that.
-
-### Prompts and CI
-
-When `--app` (or `--api-folder` with `--scope api`) is omitted in an interactive terminal,
-the command asks for it, suggesting `<package>/api` for the API folder. In CI, where stdin
-is not a terminal, a missing required option is a usage error.
-
-### Exit codes
-
-| Code | Meaning                                                                    |
-| ---- | -------------------------------------------------------------------------- |
-| `0`  | Success, or check mode found nothing to change.                             |
-| `1`  | Check mode failed (declarations missing or outdated) or a breaking change was detected. |
-| `2`  | Invalid input, unknown app, discovery, generation, validation or write failure. |
-
+Paths inside the app are passed from its base (`prot`, `ucm/api`), never prefixed with it.
+The API folder must stay inside the app's Python package. `--spec-file` must be a `.json`
+file, and `--frontend-output` cannot escape the frontend folder.
 
 ### Examples
 
-Document the API folder and publish it to the site; write the declarations into a frontend
-that lives next to the backend:
-
 ```bash
+# API package, published for /swagger, declarations in a sibling frontend.
 bench --site dev.localhost generate-api-contract \
-  --app ucm \
-  --api-folder ucm/api \
-  --frontend-folder prot
-```
+  --app ucm --api-folder ucm/api --frontend-folder prot
 
-Document **every** whitelisted method of the app, DocType controller methods included, and
-keep the JSON as a build artifact without touching any site:
+# Whole application, DocType methods included, JSON as a build artifact (no site).
+bench generate-api-contract --app ucm --spec-file build/ucm-openapi.json
 
-```bash
+# Declarations and JSON, no site.
 bench generate-api-contract \
-  --app ucm \
-  --scope app \
-  --spec-file build/ucm-openapi.json \
-  --skip-frontend-types
+  --app ucm --frontend-folder prot --spec-file build/ucm-openapi.json
+
+# CI: the committed declarations must match the code (no site, no output destination).
+bench generate-api-contract \
+  --app ucm --api-folder ucm/api --frontend-folder prot --check
 ```
 
-Only refresh the frontend declarations, without a site and without a JSON file:
+`--check` prints a `[PASS]`/`[FAIL]` line per step and exits `1` when the declarations are
+missing or outdated, with the changed and stale files under `--verbose`.
 
-```bash
-bench generate-api-contract --app ucm --api-folder ucm/api --frontend-folder prot
-```
-
-Validate the committed declarations in CI (no site, no database writes):
-
-```bash
-bench generate-api-contract --app ucm --api-folder ucm/api --check
-```
 
 ## compare-api-contract
 
-Compares the contract of a git revision with the working tree using `oasdiff`, without
-touching the working tree. The site is optional: the comparison reads code and git history,
-never the database, so `bench compare-api-contract …` works without `--site`.
-
 ```bash
-bench --site dev.localhost compare-api-contract \
-  --app ucm \
-  --api-folder ucm/api \
-  --revision HEAD \
-  --fail-on ERR
+bench compare-api-contract --app ucm --api-folder ucm/api --revision origin/develop
+bench compare-api-contract \
+  --app ucm --api-folder ucm/api --frontend-folder prot --revision origin/develop
 ```
 
-| Option         | Default | Description |
-| -------------- | ------- | ----------- |
-| `--app`        | —       | Installed Frappe application to document. |
-| `--api-folder` | —       | Directory scanned for API modules, from the app root. |
-| `--revision`   | `HEAD`  | Git revision (commit, branch or tag) that provides the baseline. |
-| `--fail-on`    | `ERR`   | `ERR` or `WARN`. |
-| `--oasdiff`    | —       | Path to the oasdiff binary. Defaults to `$OASDIFF_BIN`, then `PATH`, then the usual install locations. |
-| `--verbose`    | off     | Print discovery and generation diagnostics. |
+It answers two questions without writing anything:
 
-The baseline is not a committed file: the command exports the application from git at
-`--revision` into a temporary directory, generates the specification of the API folder
-there, generates the specification of the working tree, and runs
-`oasdiff breaking <baseline> <current> --fail-on <ERR|WARN>`. The temporary directory is
-always removed, so the working tree and the repository are never modified.
+1. **Did the API break?** It exports the app from git at `--revision` into a temporary
+   directory, generates the contract there and for the working tree, and runs
+   `oasdiff breaking <baseline> <current> --fail-on <ERR|WARN>`. Removed endpoints, removed
+   or newly required parameters, removed response properties and incompatible type changes
+   fail the run.
+2. **Are the committed declarations current?** With `--frontend-folder`, the declarations
+   are regenerated from the current code into a temporary directory and compared with the
+   committed ones. Missing, changed or stale files fail the run. This is the same check as
+   `generate-api-contract --check`, and it uses the frontend's own prettier.
 
-The binary is looked up in this order: `--oasdiff PATH`, `$OASDIFF_BIN`, `PATH`, then the
-usual install locations (`$GOBIN`, `<bench>/.tools`, `<bench>/env/bin`, `~/go/bin`,
-`~/.local/bin`, `/usr/local/bin`, `/usr/bin`). A missing binary is reported before discovery
-runs:
+| Option | Default | Meaning |
+| ------ | ------- | ------- |
+| `--app` | **required** | Installed application to compare. |
+| `--api-folder` | required (prompted) | Folder that defines the API contract, from the app root. |
+| `--revision` | `HEAD` | Commit, branch or tag that provides the baseline. Must exist locally: `git fetch` it in CI. |
+| `--fail-on` | `ERR` | Lowest oasdiff severity that fails the run: `ERR` or `WARN`. |
+| `--frontend-folder` | — | Validate this frontend's committed declarations too. |
+| `--frontend-output` | `src/types/api` | Folder inside the frontend. Needs `--frontend-folder`. |
+| `--oasdiff` | — | Path to the binary; defaults to `$OASDIFF_BIN`, then `PATH`, then the usual install locations. |
+| `--verbose` | off | Print diagnostics, changed/stale files and the first diff. |
+
+Example output:
+
+```text
+ERR new-required-request-parameter status /api/method/ucm.api.items.list_items
+Breaking API changes detected against 'origin/develop' (oasdiff --fail-on ERR).
+[PASS] TypeScript declarations are up to date: apps/ucm/prot/src/types/api (14 file(s))
+```
+
+Nothing is written into the repository or the working tree. The baseline is always a git
+revision, never an artifact produced earlier in the same run.
+
+### Installing oasdiff
 
 ```bash
-# inside the dev container: <bench>/.tools is the same folder on the host and in the container
 mkdir -p ~/frappe-bench/.tools
 curl -sSfL https://github.com/oasdiff/oasdiff/releases/download/v1.43.0/oasdiff_1.43.0_linux_amd64.tar.gz \
   | tar -xz -C /tmp oasdiff
@@ -185,10 +136,13 @@ install -m 0755 /tmp/oasdiff ~/frappe-bench/.tools/
 bench compare-api-contract --app ucm --api-folder ucm/api --oasdiff /opt/tools/oasdiff
 ```
 
-`<bench>/.tools` is the recommended place in a container: the bench directory is mounted
-into the container, so one binary serves the host and every container, and no `PATH` change
-is needed.
+`<bench>/.tools` is convenient in a container: the bench is mounted, so one binary serves the
+host and every container without a `PATH` change.
 
-Exit codes follow `generate-api-contract`: `0` no breaking change, `1` breaking change,
-`2` invalid input or a missing binary.
+## Exit codes
 
+| Code | Meaning |
+| ---- | ------- |
+| `0` | Success; no breaking change; declarations current. |
+| `1` | Breaking change, or declarations missing/outdated (`--check` and `compare-api-contract`). |
+| `2` | Invalid input, unknown app, missing option, discovery/generation/validation/write failure, or no oasdiff binary. |

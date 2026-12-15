@@ -26,11 +26,7 @@ from frappe_api_contract.utils.paths import bench_path
 
 CHECK_HEADER = "API contract check"
 UPDATE_HINT = "Run generate-api-contract without --check to update generated files."
-NOTHING_TO_WRITE = (
-	"Nothing to write. Pass --site to publish the specification for /swagger, "
-	"--spec-file to write it to a file, or point --frontend-folder at a frontend "
-	"to generate the TypeScript declarations."
-)
+NOTHING_TO_WRITE = "Nothing to write. Pass --site <site>, --spec-file <path>, or --frontend-folder <path>."
 
 
 @dataclass(frozen=True)
@@ -58,7 +54,7 @@ class ContractRequest:
 
 	@property
 	def folder(self) -> Path | None:
-		"""What discovery scans: the whole application with --scope app."""
+		"""What discovery scans: the whole application when no API folder is given."""
 		return self.scan_folder or self.api_folder
 
 
@@ -232,7 +228,7 @@ def _check(request: ContractRequest, specification: Specification) -> int:
 	if request.frontend and request.typescript_folder:
 		has_errors = _check_declarations(request, specification)
 	else:
-		console.info("[SKIP] TypeScript declarations (no frontend folder or --skip-frontend-types)")
+		console.info("[SKIP] TypeScript declarations (no --frontend-folder)")
 	if request.spec_file:
 		console.info("[SKIP] Specification file (--check never writes it)")
 
@@ -241,13 +237,11 @@ def _check(request: ContractRequest, specification: Specification) -> int:
 	return 1 if has_errors else 0
 
 
-def _check_declarations(request: ContractRequest, specification: Specification) -> bool:
-	"""Compare the generated declaration tree with the committed one; return True when outdated."""
-	console = request.console
-	folder = request.typescript_folder
-	if folder is None:  # pragma: no cover - guarded by the caller
-		return False
+def check_declarations(specification: Specification, folder: Path, console: Console) -> bool:
+	"""Compare the declaration tree the specification produces with the committed one.
 
+	Returns True when the committed declarations are missing, outdated or stale.
+	"""
 	with tempfile.TemporaryDirectory(prefix="frappe-api-contract-check-") as directory:
 		expected = generate_declarations(
 			declarations(specification), Path(directory), console, committed_dir=folder
@@ -282,6 +276,13 @@ def _check_declarations(request: ContractRequest, specification: Specification) 
 		if changed:
 			_show_first_difference(folder / changed[0], expected[changed[0]], console)
 	return True
+
+
+def _check_declarations(request: ContractRequest, specification: Specification) -> bool:
+	folder = request.typescript_folder
+	if folder is None:  # pragma: no cover - guarded by the caller
+		return False
+	return check_declarations(specification, folder, request.console)
 
 
 def _stale_files(folder: Path, expected: set[Path]) -> list[Path]:

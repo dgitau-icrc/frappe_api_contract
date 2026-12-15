@@ -15,19 +15,27 @@ from frappe_api_contract.commands.generate import (
 	require_option,
 )
 from frappe_api_contract.exceptions import ContractError
-from frappe_api_contract.generator.pipeline import build_specification
+from frappe_api_contract.generator.pipeline import build_specification, check_declarations
 from frappe_api_contract.generator.revisions import build_revision_specification
 from frappe_api_contract.utils.console import Console
 from frappe_api_contract.utils.oasdiff import find_binary, run_breaking_change_check
-from frappe_api_contract.utils.paths import resolve_api_folder, resolve_app
+from frappe_api_contract.utils.paths import (
+	resolve_api_folder,
+	resolve_app,
+	resolve_frontend_folder,
+	resolve_frontend_output,
+)
 
 BASELINE_FILENAME = "baseline.json"
 CURRENT_FILENAME = "current.json"
 
 
 @click.command("compare-api-contract")
-@click.option("--app", help="Backend Frappe application to document.")
-@click.option("--api-folder", help="Directory scanned for whitelisted API functions, from the app root.")
+@click.option("--app", help="Backend Frappe application to compare.")
+@click.option(
+	"--api-folder",
+	help="Directory of the API modules, from the app root (for example ucm/api).",
+)
 @click.option(
 	"--revision",
 	default="HEAD",
@@ -42,6 +50,14 @@ CURRENT_FILENAME = "current.json"
 	help="Lowest oasdiff severity that fails the comparison.",
 )
 @click.option(
+	"--frontend-folder",
+	help="Frontend folder whose committed TypeScript declarations must match the current code.",
+)
+@click.option(
+	"--frontend-output",
+	help="Folder, relative to the frontend folder, that holds the declarations. Defaults to src/types/api.",
+)
+@click.option(
 	"--oasdiff", "oasdiff_binary", help="Path to the oasdiff binary. Defaults to $OASDIFF_BIN or PATH."
 )
 @click.option("--verbose", is_flag=True, help="Print discovery and generation diagnostics.")
@@ -52,13 +68,20 @@ def compare_api_contract(
 	api_folder: str | None = None,
 	revision: str = "HEAD",
 	fail_on: str = "ERR",
+	frontend_folder: str | None = None,
+	frontend_output: str | None = None,
 	oasdiff_binary: str | None = None,
 	verbose: bool = False,
 ) -> None:
 	"""Detect breaking API changes between a git revision and the working tree.
 
-	The site is optional: comparison reads the code and git, never the database.
+	With --frontend-folder the committed TypeScript declarations are validated too: they
+	must be exactly what the current code produces. The site is optional; nothing is written
+	and nothing is committed.
 	"""
+	if frontend_output and not frontend_folder:
+		raise click.UsageError("--frontend-output needs --frontend-folder.")
+
 	console = Console(verbose or context.verbose)
 	site = context.sites[0] if context.sites else None
 	initialized = False
@@ -81,7 +104,7 @@ def compare_api_contract(
 		)
 
 		baseline = build_revision_specification(app_paths, folder, revision, console)
-		current = build_specification(app_paths.name, folder, console)
+		current = build_specification(app_paths.name, folder, console, typescript_folder=folder)
 		with tempfile.TemporaryDirectory(prefix="frappe-api-contract-") as directory:
 			baseline_file = Path(directory) / BASELINE_FILENAME
 			current_file = Path(directory) / CURRENT_FILENAME
@@ -93,9 +116,18 @@ def compare_api_contract(
 			console.info(report)
 		if breaking:
 			console.info(f"Breaking API changes detected against '{revision}' (oasdiff --fail-on {fail_on}).")
-			raise click.exceptions.Exit(1)
+		else:
+			console.info(f"No breaking API changes against '{revision}'.")
 
-		console.info(f"No breaking API changes against '{revision}'.")
+		outdated = False
+		if frontend_folder:
+			committed = resolve_frontend_output(
+				resolve_frontend_folder(frontend_folder, app_paths), frontend_output
+			)
+			outdated = check_declarations(current, committed, console)
+
+		if breaking or outdated:
+			raise click.exceptions.Exit(1)
 	except ContractError as exc:
 		raise CommandError(str(exc)) from exc
 	finally:

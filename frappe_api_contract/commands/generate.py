@@ -13,7 +13,6 @@ from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.generator.pipeline import ContractRequest, run
 from frappe_api_contract.utils.console import Console
 from frappe_api_contract.utils.paths import (
-	DEFAULT_FRONTEND_FOLDER,
 	AppPaths,
 	bench_path,
 	resolve_api_folder,
@@ -34,27 +33,14 @@ class CommandError(click.ClickException):
 @click.command("generate-api-contract")
 @click.option("--app", help="Backend Frappe application to document.")
 @click.option(
-	"--scope",
-	type=click.Choice(["api", "app"], case_sensitive=False),
-	default="api",
-	show_default=True,
-	help="What to document: 'api' only the API folder, 'app' every whitelisted method of the application.",
-)
-@click.option(
 	"--api-folder",
-	help="Directory scanned for whitelisted API functions, from the app root. "
-	"With --scope app it only bounds the TypeScript declarations.",
-)
-@click.option(
-	"--include-doctype-methods/--exclude-doctype-methods",
-	default=True,
-	show_default=True,
-	help="With --scope app, document whitelisted DocType controller methods too. "
-	"They are documented in the JSON only, never as TypeScript.",
+	help="Directory of the API modules, from the app root (for example ucm/api). "
+	"Omit it to document every whitelisted method of the application.",
 )
 @click.option(
 	"--frontend-folder",
-	help="Folder that receives the TypeScript declarations, from the app root. Defaults to <app>/frontend.",
+	help="Frontend folder that receives the TypeScript declarations, from the app root, "
+	"or an absolute path. Omit it to skip the declarations.",
 )
 @click.option(
 	"--frontend-output",
@@ -62,14 +48,8 @@ class CommandError(click.ClickException):
 	"Defaults to src/types/api.",
 )
 @click.option(
-	"--skip-frontend-types",
-	is_flag=True,
-	help="Do not write the TypeScript declarations, even when a frontend folder exists.",
-)
-@click.option(
 	"--spec-file",
-	help="Also write the OpenAPI JSON document to this file, from the app root. "
-	"Useful without --site, where nothing is published.",
+	help="Write the OpenAPI JSON to this file, from the app root. One of the outputs.",
 )
 @click.option(
 	"--check",
@@ -81,23 +61,28 @@ class CommandError(click.ClickException):
 def generate_api_contract(
 	context: CliCtxObj,
 	app: str | None = None,
-	scope: str = "api",
 	api_folder: str | None = None,
-	include_doctype_methods: bool = True,
 	frontend_folder: str | None = None,
 	frontend_output: str | None = None,
-	skip_frontend_types: bool = False,
 	spec_file: str | None = None,
 	check: bool = False,
 	verbose: bool = False,
 ) -> None:
 	"""Generate an OpenAPI specification for a Frappe application and TypeScript declarations.
 
-	The site is optional: with ``--site`` the specification is published to the site for
-	/swagger, without it only the files you ask for are written.
+	At least one output is required: --site (publish for /swagger), --spec-file (write the
+	JSON) or --frontend-folder (write the declarations). --api-folder selects the scope.
 	"""
 	console = Console(verbose or context.verbose)
 	site = context.sites[0] if context.sites else None
+
+	if not check and not site and not spec_file and not frontend_folder:
+		raise click.UsageError(
+			"Nothing to generate. Pass --site <site>, --spec-file <path>, or --frontend-folder <path>."
+		)
+	if frontend_output and not frontend_folder:
+		raise click.UsageError("--frontend-output needs --frontend-folder.")
+
 	initialized = False
 
 	if site:
@@ -108,19 +93,13 @@ def generate_api_contract(
 		if site:
 			connect_site(console)
 		else:
-			console.detail(
-				"No site selected: nothing is published for /swagger. "
-				"Pass --site <site> to publish, or --spec-file to write the JSON."
-			)
+			console.detail("No site selected: the contract is not published for /swagger.")
 
 		request = _build_request(
 			app=app,
-			scope=scope,
 			api_folder=api_folder,
-			include_doctype_methods=include_doctype_methods,
 			frontend_folder=frontend_folder,
 			frontend_output=frontend_output,
-			skip_frontend_types=skip_frontend_types,
 			spec_file=spec_file,
 			check=check,
 			console=console,
@@ -147,78 +126,41 @@ def connect_site(console: Console) -> None:
 def _build_request(
 	*,
 	app: str | None,
-	scope: str,
 	api_folder: str | None,
-	include_doctype_methods: bool,
 	frontend_folder: str | None,
 	frontend_output: str | None,
-	skip_frontend_types: bool,
 	spec_file: str | None,
 	check: bool,
 	console: Console,
 	site: str | None,
 ) -> ContractRequest:
 	app_paths = resolve_app(require_option(app, "Backend Frappe application (--app)", "--app"))
-	scan_folder, types_folder = _folders(app_paths, scope, api_folder, console)
-	frontend = _frontend(app_paths, frontend_folder, skip_frontend_types, types_folder, console)
+
+	if api_folder:
+		folder = resolve_api_folder(api_folder, app_paths)
+		console.detail(f"Documenting the API folder {_display(folder)}")
+	else:
+		folder = app_paths.package
+		console.detail(
+			f"No --api-folder: documenting every whitelisted method of {app_paths.name} in {_display(folder)}"
+		)
+
+	frontend = resolve_frontend_folder(frontend_folder, app_paths) if frontend_folder else None
+	if frontend is None:
+		console.detail("No --frontend-folder: the TypeScript declarations are skipped.")
 
 	return ContractRequest(
 		app=app_paths.name,
-		api_folder=types_folder,
-		scan_folder=scan_folder,
+		api_folder=folder,
+		scan_folder=folder,
 		site_spec_file=_site_spec_file(app_paths, console) if site else None,
 		spec_file=resolve_spec_file(spec_file, app_paths) if spec_file else None,
 		frontend=frontend,
 		typescript_folder=resolve_frontend_output(frontend, frontend_output) if frontend else None,
-		include_doctype_methods=include_doctype_methods and scope == "app",
+		include_doctype_methods=api_folder is None,
 		check=check,
 		console=console,
 	)
-
-
-def _folders(app: AppPaths, scope: str, api_folder: str | None, console: Console) -> tuple[Path, Path | None]:
-	"""The folder discovery scans, and the folder the declarations mirror."""
-	if scope == "app":
-		console.detail(f"Scanning every whitelisted method of {app.name} in {_display(app.package)}")
-		candidate = api_folder or default_api_folder(app)
-		return app.package, resolve_api_folder(candidate, app) if candidate else None
-
-	scanned = resolve_api_folder(
-		require_option(
-			api_folder, "API folder (--api-folder)", "--api-folder", default=default_api_folder(app)
-		),
-		app,
-	)
-	return scanned, scanned
-
-
-def _frontend(
-	app: AppPaths,
-	frontend_folder: str | None,
-	skip_frontend_types: bool,
-	types_folder: Path | None,
-	console: Console,
-) -> Path | None:
-	"""The folder that receives the declarations, unless nothing should be written."""
-	if skip_frontend_types:
-		console.detail("Skipping the TypeScript declarations (--skip-frontend-types)")
-		return None
-
-	frontend = resolve_frontend_folder(frontend_folder, app)
-	if frontend is None:
-		console.detail(
-			f"No frontend folder at {app.root / DEFAULT_FRONTEND_FOLDER}; "
-			"the TypeScript declarations are skipped."
-		)
-		return None
-	if types_folder is None:
-		console.detail(
-			"No API folder to mirror; the TypeScript declarations are skipped. "
-			"Pass --api-folder or create <app>/api."
-		)
-		return None
-
-	return frontend
 
 
 def _site_spec_file(app: AppPaths, console: Console) -> Path | None:

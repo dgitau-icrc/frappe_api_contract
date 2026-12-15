@@ -1,26 +1,17 @@
-# Contract validation in CI
+<!-- markdownlint-disable MD013 -->
 
-Two levels, deliberately separate:
+# Validating contracts in CI
 
-- **Pull request validation** runs on every PR. It proves the committed TypeScript
-  declarations match the code, fails on a breaking API change against the target branch,
-  and type-checks the frontend. It never regenerates and commits files: a developer
-  regenerates and commits the declarations when the backend API changes.
-- **Integration validation** runs the same checks in an isolated, disposable bench built
-  from the project's own container setup. It needs no production data or credentials.
+Two checks, run on every pull request:
 
-Both use the commands documented in [commands.md](commands.md):
+| Question | Command |
+| -------- | ------- |
+| Did the API break? Are the committed declarations current? | `compare-api-contract --frontend-folder …` |
+| Does the frontend still compile? | the frontend's own `tsc --noEmit` |
 
-| Step               | Command                                   |
-| ------------------ | ----------------------------------------- |
-| artifacts current? | `generate-api-contract ... --check`       |
-| breaking change?   | `compare-api-contract --fail-on ERR`      |
-| frontend compiles? | the frontend project's own `tsc --noEmit` |
-
-Both commands accept but do not require `--site`: `--check` compares the committed
-declarations and `compare-api-contract` reads code and git history, so a job that only
-validates never has to create a site. Create one when the job also needs to install the app
-and run migrations.
+`compare-api-contract` needs no site and no database: it reads the code and git history,
+writes only to temporary directories, and fails (exit `1`) on a breaking change or stale
+declarations. `generate-api-contract --check` is the declarations-only equivalent.
 
 Install `oasdiff` once per job:
 
@@ -32,13 +23,13 @@ Install `oasdiff` once per job:
     oasdiff --version
 ```
 
-When the binary lives outside `PATH`, pass it explicitly with `--oasdiff /path/to/oasdiff`
-or set `OASDIFF_BIN`; the command also checks `<bench>/.tools`, `~/go/bin` and `~/.local/bin`.
+Outside `PATH`, pass `--oasdiff /path/to/oasdiff` or set `OASDIFF_BIN`; the command also
+checks `<bench>/.tools`, `~/go/bin` and `~/.local/bin`.
 
-## 1. Pull request validation
+## Pull-request workflow
 
-Save as `.github/workflows/api-contract.yml` in the backend application repository and
-adjust the four `env` values.
+Save as `.github/workflows/api-contract.yml` in the backend repository and set the `env`
+values.
 
 ```yaml
 name: API contract
@@ -121,21 +112,13 @@ jobs:
         working-directory: ../ucm_frontend
         run: pnpm install --frozen-lockfile
 
-      - name: Generated artifacts are up to date
+      - name: No breaking change, declarations current
         working-directory: ~/frappe-bench
         run: |
-          bench --site ${{ env.SITE }} generate-api-contract \
+          bench compare-api-contract \
             --app ${{ env.APP }} \
             --api-folder ${{ env.API_FOLDER }} \
             --frontend-folder ${{ env.FRONTEND_FOLDER }} \
-            --check
-
-      - name: No breaking API changes
-        working-directory: ~/frappe-bench
-        run: |
-          bench --site ${{ env.SITE }} compare-api-contract \
-            --app ${{ env.APP }} \
-            --api-folder ${{ env.API_FOLDER }} \
             --revision origin/${{ github.base_ref }} \
             --fail-on ERR
 
@@ -146,30 +129,22 @@ jobs:
 
 Notes:
 
-- `--api-folder` is relative to the backend app root (`apps/ucm/`), which is why it reads
-  `ucm/api` and not `apps/ucm/ucm/api`. `--frontend-folder` is absolute because the
-  frontend lives outside that app; an omitted `--frontend-folder` would use
-  `apps/ucm/frontend`.
-- `yarn install` in `apps/frappe_api_contract` installs the `openapi-typescript` the
-  generator runs. The frontend dependencies are installed before the check because the
-  declarations are formatted with the frontend's own prettier and its config: `--check`
-  then reproduces exactly the files the frontend's hooks accept.
-- The specification is published to the site, not committed; `--check` fails when the
-  declarations in `src/types/api/` differ from what the current code produces: the "did
-  you forget to regenerate?" guard.
-- `compare-api-contract` generates both documents from git: the baseline from
-  `<app>` at `--revision` (here the target branch, so the checkout needs full history) and
-  the current one from the working tree. Nothing is committed and nothing is written into
-  the repository; the two temporary JSON files live in a temporary directory that is
-  removed afterwards.
-- The TypeScript step is the behavioural check: a changed response property breaks `tsc`
-  in the frontend, not only the diff.
+- `--api-folder` is relative to the backend app root (`apps/ucm/`), so `ucm/api`. The
+  frontend folder is absolute because it lives outside that app.
+- The frontend dependencies are installed before the check: the declarations are regenerated
+  with the frontend's own prettier and compared, so the result matches its hooks exactly.
+- `--revision origin/<base>` needs a full checkout (`fetch-depth: 0`); fetch the target
+  branch first if the clone is shallow. The baseline is always the git revision, never an
+  artifact produced earlier in the job.
+- CI never regenerates and commits: when the contract changes, a developer regenerates,
+  commits the declarations and says so in the pull request.
 
-## 2. Integration validation
 
-Use the project's existing development container, its `development/` scripts and a
-disposable site. Nothing here is Docker-specific: the same image runs under Podman or
-Docker, and every script derives its paths from its own location.
+## Integration workflow
+
+Same checks inside the project's own development container and a disposable site. Nothing is
+Docker-specific: the image runs under Podman or Docker, and the scripts derive their paths
+from their own location.
 
 ```yaml
 name: API contract (integration)
@@ -200,36 +175,25 @@ jobs:
           podman run --rm --network host -v "$PWD:/workspace:z" \
             -w /workspace/development frappe-devcontainer ./create-site.sh
 
-      - name: Generate the contract in check mode
+      - name: No breaking change, declarations current
         run: |
           podman run --rm --network host -v "$PWD:/workspace:z" \
             -w /workspace/development/frappe-bench frappe-devcontainer \
-            bench --site contract.localhost generate-api-contract \
+            bench compare-api-contract \
               --app ucm \
               --api-folder ucm/api \
-              --check
-
-      - name: Detect breaking changes
-        run: |
-          podman run --rm --network host -v "$PWD:/workspace:z" \
-            -w /workspace/development/frappe-bench frappe-devcontainer \
-            bench --site contract.localhost compare-api-contract \
-              --app ucm \
-              --api-folder ucm/api \
+              --frontend-folder frontend \
               --fail-on ERR
 ```
 
-Inside the container the app root is `/workspace/development/frappe-bench/apps/ucm`, so
-`ucm/api` and the default `frontend/` folder resolve there without long paths.
-`create-site.sh` installs the apps listed in `development/apps.json`, so the workflow never
-needs a hand-maintained app list.
+Inside the container the app root is `apps/ucm/`, so `ucm/api` and `frontend` resolve there
+without long paths. `create-site.sh` installs the apps listed in `development/apps.json`.
 
-## Rules for both workflows
+## Rules
 
-- Never run the generator without `--check` in CI: regeneration is a developer action.
-- Never commit artifacts from CI, and never let CI push to the default branch.
-- Compare against a git revision (`--revision`), never against an artifact produced earlier
-  in the same job. The specification is never committed: only the declarations are.
-- A failing `--fail-on ERR` is a real contract break. If it is intentional, regenerate,
-  commit the new declarations and say so in the pull request. `oasdiff` supports
-  `--err-ignore` when a specific, accepted change must be tolerated.
+- CI validates, never regenerates: no `generate-api-contract` without `--check`, no commits,
+  no pushes.
+- Compare against a git revision, never against an artifact from the same job.
+- A failing `--fail-on ERR` is a real break. If it is intentional, regenerate, commit the
+  declarations and explain it in the pull request (`oasdiff` supports `--err-ignore` for an
+  accepted change).
