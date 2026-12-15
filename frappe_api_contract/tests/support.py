@@ -58,6 +58,10 @@ import sys
 
 
 def main(argv):
+	if "--version" in argv:
+		print("oasdiff version 0.0.0-fake")
+		return 0
+
 	arguments = []
 	index = 0
 	while index < len(argv):

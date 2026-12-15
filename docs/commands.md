@@ -9,7 +9,8 @@
 
 Both accept `--verbose`. `--site` is a bench option, not a command option; both commands work
 without one. Every relative path is read from the app root, `apps/<app>/`, never from the
-bench.
+bench. Neither command needs the app installed on a site: installing it only adds the
+`/swagger` page (see [swagger.md](swagger.md)).
 
 ## generate-api-contract
 
@@ -85,9 +86,10 @@ missing or outdated, with the changed and stale files under `--verbose`.
 ## compare-api-contract
 
 ```bash
-bench compare-api-contract --app ucm --api-folder ucm/api --revision origin/develop
+bench compare-api-contract --app ucm --api-folder ucm/api
 bench compare-api-contract \
-  --app ucm --api-folder ucm/api --frontend-folder prot --revision origin/develop
+  --app ucm --api-folder ucm/api --frontend-folder prot
+bench compare-api-contract --app ucm --api-folder ucm/api --revision upstream/develop
 ```
 
 It answers two questions without writing anything:
@@ -106,11 +108,11 @@ It answers two questions without writing anything:
 | ------ | ------- | ------- |
 | `--app` | **required** | Installed application to compare. |
 | `--api-folder` | required (prompted) | Folder that defines the API contract, from the app root. |
-| `--revision` | `HEAD` | Commit, branch or tag that provides the baseline. Must exist locally: `git fetch` it in CI. |
+| `--revision` | the tracked branch | Commit, branch or tag that provides the baseline. Defaults to the branch the checkout tracks, on whichever remote it tracks (for example `upstream/develop`, never a hard-coded `origin/develop`), then to the current branch of the first remote, then `HEAD`. Must exist locally: `git fetch` it in CI. |
 | `--fail-on` | `ERR` | oasdiff level that fails the run: `ERR` (definite breaks) or `WARN` (also unconfirmed breaks). |
 | `--frontend-folder` | — | Validate this frontend's committed declarations too. |
 | `--frontend-output` | `src/types/api` | Folder inside the frontend. Needs `--frontend-folder`. |
-| `--oasdiff` | — | Path to the binary; defaults to `$OASDIFF_BIN`, then `PATH`, then the usual install locations. |
+| `--oasdiff` | — | Path to the binary; defaults to `$OASDIFF_BIN`, then `PATH`, then the usual install locations. Verified with `--version` before the comparison runs. |
 | `--verbose` | off | Print diagnostics, changed/stale files and the first diff. |
 
 `--fail-on` is oasdiff's option, passed unchanged. `ERR` is a definite breaking change and the
@@ -123,7 +125,7 @@ Example output:
 
 ```text
 ERR new-required-request-parameter status /api/method/ucm.api.items.list_items
-Breaking API changes detected against 'origin/develop' (oasdiff --fail-on ERR).
+Breaking API changes detected against 'upstream/develop' (oasdiff --fail-on ERR).
 [PASS] TypeScript declarations are up to date: apps/ucm/prot/src/types/api (14 file(s))
 ```
 
@@ -132,18 +134,42 @@ revision, never an artifact produced earlier in the same run.
 
 ### Installing oasdiff
 
-```bash
-mkdir -p ~/frappe-bench/.tools
-curl -sSfL https://github.com/oasdiff/oasdiff/releases/download/v1.43.0/oasdiff_1.43.0_linux_amd64.tar.gz \
-  | tar -xz -C /tmp oasdiff
-install -m 0755 /tmp/oasdiff ~/frappe-bench/.tools/
+`oasdiff` is a required external CLI, and installing this app does not install it. Install it
+once per machine or per CI job, then verify it:
 
-# or point at an existing binary
-bench compare-api-contract --app ucm --api-folder ucm/api --oasdiff /opt/tools/oasdiff
+```bash
+# Go, or unpack a release from https://github.com/oasdiff/oasdiff/releases
+go install github.com/oasdiff/oasdiff@latest
+oasdiff --version
 ```
 
-`<bench>/.tools` is convenient in a container: the bench is mounted, so one binary serves the
-host and every container without a `PATH` change.
+In a dev container, `<bench>/.tools` is the convenient target: the bench is mounted, so one
+binary serves the host and every container without a `PATH` change.
+
+```bash
+mkdir -p ~/frappe-bench/.tools
+curl -sSfL https://github.com/oasdiff/oasdiff/releases/download/v1.45.0/oasdiff_1.45.0_linux_amd64.tar.gz \
+  | tar -xz -C /tmp oasdiff
+install -m 0755 /tmp/oasdiff ~/frappe-bench/.tools/
+```
+
+`compare-api-contract` looks for it in this order: `--oasdiff PATH`, `$OASDIFF_BIN`, `PATH`,
+then `$GOBIN`, `<bench>/.tools`, `<bench>/env/bin`, `~/go/bin`, `~/.local/bin`,
+`/usr/local/bin` and `/usr/bin`. It runs `oasdiff --version` before comparing and fails with
+the install guidance above when the binary is missing or does not run. Nothing checks the
+dependency on install, migrate or a request. `pyproject.toml` records it as an external
+dependency under `[tool.frappe-api-contract]`; it is not, and cannot be, a
+`[project.dependencies]` entry.
+
+CI installs it explicitly:
+
+```yaml
+- name: Install oasdiff
+  run: |
+    curl -sSfL https://raw.githubusercontent.com/oasdiff/oasdiff/main/install.sh \
+      | sh -s -- -b /usr/local/bin v1.45.0
+    oasdiff --version
+```
 
 ## Exit codes
 

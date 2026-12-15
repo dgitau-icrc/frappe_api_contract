@@ -21,10 +21,14 @@ from frappe_api_contract.tests.support import (
 from frappe_api_contract.utils import git as git_module
 from frappe_api_contract.utils.console import Console
 from frappe_api_contract.utils.git import (
+	current_branch,
+	default_revision,
 	export_revision,
 	find_binary,
+	remotes,
 	repository_root,
 	resolve_revision,
+	tracked_branch,
 )
 from frappe_api_contract.utils.paths import AppPaths
 
@@ -110,6 +114,74 @@ class RepositoryTest(unittest.TestCase):
 
 		self.assertEqual((destination / "module.py").read_text(encoding="utf-8"), "first\n")
 		self.assertFalse((destination / "later.py").exists())
+
+
+@unittest.skipUnless(GIT, "git is not installed")
+class DefaultRevisionTest(unittest.TestCase):
+	"""The baseline follows the checkout: its branch, on the remote it tracks."""
+
+	def setUp(self) -> None:
+		self._temporary = tempfile.TemporaryDirectory(prefix="fac-git-default-")
+		self.root = Path(self._temporary.name) / "repository"
+		self.root.mkdir()
+		git(self.root, "init", "--quiet")
+		(self.root / "module.py").write_text("first\n", encoding="utf-8")
+		git(self.root, "add", ".")
+		git(self.root, "commit", "--quiet", "-m", "first")
+		git(self.root, "branch", "--move", "develop")
+
+	def tearDown(self) -> None:
+		self._temporary.cleanup()
+
+	def add_remote(self, remote: str, branch: str = "develop") -> None:
+		"""Add a remote with a remote-tracking branch, without fetching anything."""
+		git(self.root, "remote", "add", remote, str(self.root))
+		git(self.root, "update-ref", f"refs/remotes/{remote}/{branch}", "HEAD")
+
+	def test_the_current_branch_is_read_from_the_checkout(self) -> None:
+		self.assertEqual(current_branch(self.root), "develop")
+
+	def test_the_tracked_remote_branch_is_the_default(self) -> None:
+		self.add_remote("upstream")
+		git(self.root, "branch", "--set-upstream-to=upstream/develop", "develop")
+
+		self.assertEqual(tracked_branch(self.root), "upstream/develop")
+		self.assertEqual(default_revision(self.root), "upstream/develop")
+
+	def test_the_current_branch_of_a_remote_is_the_default(self) -> None:
+		self.add_remote("upstream")
+
+		self.assertIsNone(tracked_branch(self.root))
+		self.assertEqual(default_revision(self.root), "upstream/develop")
+
+	def test_the_default_remote_comes_first(self) -> None:
+		self.add_remote("alpha", "other")
+		self.add_remote("origin")
+
+		self.assertEqual(remotes(self.root), ["origin", "alpha"])
+		self.assertEqual(default_revision(self.root), "origin/develop")
+
+	def test_a_remote_without_the_branch_is_skipped(self) -> None:
+		self.add_remote("upstream", "other")
+
+		self.assertEqual(default_revision(self.root), "HEAD")
+
+	def test_a_checkout_without_remotes_falls_back_to_head(self) -> None:
+		self.assertEqual(remotes(self.root), [])
+		self.assertEqual(default_revision(self.root), "HEAD")
+
+	def test_a_detached_head_falls_back_to_head(self) -> None:
+		git(self.root, "checkout", "--quiet", "--detach")
+
+		self.assertIsNone(current_branch(self.root))
+		self.assertIsNone(tracked_branch(self.root))
+		self.assertEqual(default_revision(self.root), "HEAD")
+
+	def test_a_folder_outside_a_repository_has_no_remotes(self) -> None:
+		outside = Path(self._temporary.name) / "outside"
+		outside.mkdir()
+
+		self.assertEqual(remotes(outside), [])
 
 
 @unittest.skipUnless(GIT, "git is not installed")

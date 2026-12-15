@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,7 +17,7 @@ from frappe_api_contract.tests.support import (
 	reset_frappe_stub,
 )
 from frappe_api_contract.utils import oasdiff
-from frappe_api_contract.utils.oasdiff import find_binary, run_breaking_change_check
+from frappe_api_contract.utils.oasdiff import Executable, find_binary, run_breaking_change_check, verify
 
 install_frappe_stub()
 
@@ -106,6 +108,95 @@ class FindBinaryTest(unittest.TestCase):
 
 	def test_install_hint_starts_with_the_bench_tools_folder(self) -> None:
 		self.assertIn("bench", oasdiff.install_hint().splitlines()[1])
+
+
+class VerifyTest(unittest.TestCase):
+	def setUp(self) -> None:
+		self._temporary = tempfile.TemporaryDirectory(prefix="fac-oasdiff-verify-")
+		self.root = Path(self._temporary.name)
+		self.addCleanup(self._temporary.cleanup)
+
+	def script(self, body: str) -> Path:
+		binary = self.root / oasdiff.BINARY_NAME
+		binary.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+		binary.chmod(0o755)
+		return binary
+
+	def test_a_working_binary_is_returned_with_its_version(self) -> None:
+		binary = self.script("echo 'oasdiff version 1.45.0'")
+
+		self.assertEqual(verify(str(binary)), Executable(path=binary, version="oasdiff version 1.45.0"))
+
+	def test_the_version_is_read_from_stderr_when_stdout_is_empty(self) -> None:
+		binary = self.script("echo 'oasdiff version 1.45.0' >&2")
+
+		self.assertEqual(verify(str(binary)).version, "oasdiff version 1.45.0")
+
+	def test_a_binary_that_silently_succeeds_reports_an_unknown_version(self) -> None:
+		binary = self.script("exit 0")
+
+		self.assertEqual(verify(str(binary)), Executable(path=binary, version="unknown version"))
+
+	def test_a_binary_with_a_failing_version_check_is_reported(self) -> None:
+		binary = self.script("echo 'cannot execute' >&2; exit 3")
+
+		with self.assertRaises(ContractError) as raised:
+			verify(str(binary))
+
+		message = str(raised.exception)
+		self.assertIn("is not usable", message)
+		self.assertIn("cannot execute", message)
+		self.assertIn("go install", message)
+
+	def test_a_failing_version_check_without_output_is_reported(self) -> None:
+		binary = self.script("exit 1")
+
+		with self.assertRaises(ContractError) as raised:
+			verify(str(binary))
+
+		self.assertIn("exited with 1", str(raised.exception))
+
+	def test_a_binary_that_cannot_be_run_is_reported(self) -> None:
+		binary = self.script("exit 0")
+
+		with mock.patch.object(oasdiff.subprocess, "run", side_effect=OSError("permission denied")):
+			with self.assertRaises(ContractError) as raised:
+				verify(str(binary))
+
+		message = str(raised.exception)
+		self.assertIn("cannot be run", message)
+		self.assertIn("permission denied", message)
+
+	def test_a_missing_binary_is_reported_before_running_anything(self) -> None:
+		with (
+			mock.patch.object(oasdiff.shutil, "which", return_value=None),
+			mock.patch.object(oasdiff, "common_locations", return_value=[]),
+			mock.patch.dict(os.environ, {}, clear=True),
+			mock.patch.object(oasdiff.subprocess, "run") as run,
+		):
+			with self.assertRaises(ContractError) as raised:
+				verify()
+
+		run.assert_not_called()
+		self.assertIn("oasdiff was not found", str(raised.exception))
+
+	def test_the_binary_is_invoked_with_the_version_flag(self) -> None:
+		binary = self.script("echo 'oasdiff version 1.45.0'")
+
+		with mock.patch.object(oasdiff.subprocess, "run", wraps=subprocess.run) as run:
+			verify(str(binary))
+
+		self.assertEqual(run.call_args.args[0], [str(binary), oasdiff.VERSION_FLAG])
+
+
+class DeclarationTest(unittest.TestCase):
+	def test_pyproject_declares_oasdiff_as_an_external_dependency(self) -> None:
+		project = tomllib.loads(
+			(Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(encoding="utf-8")
+		)
+
+		self.assertIn("oasdiff", project["tool"]["frappe-api-contract"])
+		self.assertNotIn("oasdiff", project["project"]["dependencies"])
 
 
 class RunCheckTest(unittest.TestCase):

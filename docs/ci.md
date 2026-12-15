@@ -11,20 +11,30 @@ Two checks, run on every pull request:
 
 `compare-api-contract` needs no site and no database: it reads the code and git history,
 writes only to temporary directories, and fails (exit `1`) on a breaking change or stale
-declarations. `generate-api-contract --check` is the declarations-only equivalent.
+declarations. `generate-api-contract --check` is the declarations-only equivalent. Neither
+command needs the app installed on a site.
 
-Install `oasdiff` once per job:
+`oasdiff` is an external dependency, installed by the job: installing this app does not
+install it. Install it once per job and verify it:
 
 ```yaml
 - name: Install oasdiff
   run: |
     curl -sSfL https://raw.githubusercontent.com/oasdiff/oasdiff/main/install.sh \
-      | sh -s -- -b /usr/local/bin v1.11.7
+      | sh -s -- -b /usr/local/bin v1.45.0
     oasdiff --version
+
+- name: No breaking change, declarations current
+  run: bench compare-api-contract --app ucm --api-folder ucm/api --revision origin/${{ github.base_ref }}
 ```
 
 Outside `PATH`, pass `--oasdiff /path/to/oasdiff` or set `OASDIFF_BIN`; the command also
-checks `<bench>/.tools`, `~/go/bin` and `~/.local/bin`.
+checks `$GOBIN`, `<bench>/.tools`, `~/go/bin` and `~/.local/bin`. It runs `oasdiff --version`
+before comparing, so a missing or broken binary fails the step with install guidance instead
+of a diff.
+
+The baseline defaults to the branch the checkout tracks, which on a pull request is the pull
+request's own head, so name the target branch explicitly (`--revision origin/<base>`).
 
 ## Pull-request workflow
 
@@ -96,7 +106,6 @@ jobs:
         run: |
           bench new-site --db-root-password root --admin-password admin \
             --mariadb-user-host-login-scope=% ${{ env.SITE }}
-          bench --site ${{ env.SITE }} install-app frappe_api_contract
           bench --site ${{ env.SITE }} install-app ${{ env.APP }}
 
       - name: Install contract tooling
@@ -106,7 +115,8 @@ jobs:
       - name: Install oasdiff
         run: |
           curl -sSfL https://raw.githubusercontent.com/oasdiff/oasdiff/main/install.sh \
-            | sh -s -- -b /usr/local/bin v1.11.7
+            | sh -s -- -b /usr/local/bin v1.45.0
+          oasdiff --version
 
       - name: Install frontend dependencies
         working-directory: ../ucm_frontend
@@ -136,6 +146,10 @@ Notes:
 - `--revision origin/<base>` needs a full checkout (`fetch-depth: 0`); fetch the target
   branch first if the clone is shallow. The baseline is always the git revision, never an
   artifact produced earlier in the job.
+- `frappe_api_contract` is not installed on the site: the commands read the app from the bench
+  and need neither the site nor its database. Install it on a site only to serve `/swagger`.
+- `oasdiff` is installed by its own step and verified with `oasdiff --version`, as any other
+  external CLI; the app never installs it.
 - CI never regenerates and commits: when the contract changes, a developer regenerates,
   commits the declarations and says so in the pull request.
 
