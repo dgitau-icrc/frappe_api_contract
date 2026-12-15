@@ -107,11 +107,17 @@ It answers two questions without writing anything:
 | `--app` | **required** | Installed application to compare. |
 | `--api-folder` | required (prompted) | Folder that defines the API contract, from the app root. |
 | `--revision` | `HEAD` | Commit, branch or tag that provides the baseline. Must exist locally: `git fetch` it in CI. |
-| `--fail-on` | `ERR` | Lowest oasdiff severity that fails the run: `ERR` or `WARN`. |
+| `--fail-on` | `ERR` | oasdiff level that fails the run: `ERR` (definite breaks) or `WARN` (also unconfirmed breaks). |
 | `--frontend-folder` | — | Validate this frontend's committed declarations too. |
 | `--frontend-output` | `src/types/api` | Folder inside the frontend. Needs `--frontend-folder`. |
 | `--oasdiff` | — | Path to the binary; defaults to `$OASDIFF_BIN`, then `PATH`, then the usual install locations. |
 | `--verbose` | off | Print diagnostics, changed/stale files and the first diff. |
+
+`--fail-on` is oasdiff's option, passed unchanged. `ERR` is a definite breaking change and the
+default; `WARN` is one oasdiff cannot confirm from the specification alone. `oasdiff breaking`
+reports those two levels, so they are the only accepted values. With `ERR`, a report of only
+`WARN` changes is printed but the exit code stays `0`; `WARN` makes it exit `1`. An `ERR` change
+exits `1` even when `--fail-on` is omitted. Any other value is a usage error (exit `2`).
 
 Example output:
 

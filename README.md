@@ -111,6 +111,39 @@ Breaking API changes detected against 'origin/develop' (oasdiff --fail-on ERR).
 [PASS] TypeScript declarations are up to date: apps/ucm/prot/src/types/api (14 file(s))
 ```
 
+### What `--fail-on` does
+
+`--fail-on` is passed straight to `oasdiff breaking` and chooses the levels that fail the
+command. oasdiff grades each change: `ERR` is a definite break, `WARN` is a break it cannot
+confirm from the specification alone, and `INFO` is not breaking. `oasdiff breaking` reports
+`ERR` and `WARN`, so those are the two accepted values here.
+
+| Value | Fails (exit `1`) on | Typical use |
+| ----- | ------------------- | ----------- |
+| `ERR` (default) | `ERR` changes: removed endpoints, newly required parameters, removed response properties, incompatible types. | The CI gate. |
+| `WARN` | `ERR` and `WARN` changes: everything above, plus changes oasdiff cannot confirm. | A stricter gate. |
+
+A definite `ERR` change exits `1` even when `--fail-on` is omitted, because `ERR` is the
+default. With `ERR`, a report that contains only `WARN` lines is printed and the command exits
+`0`; pass `WARN` to make that report fail too. The line after the report names the level used:
+
+```text
+Breaking API changes detected against 'origin/develop' (oasdiff --fail-on ERR).
+```
+
+In CI the exit code is the gate:
+
+```yaml
+- name: No breaking API change
+  run: |
+    bench compare-api-contract \
+      --app ucm --api-folder ucm/api \
+      --revision origin/${{ github.base_ref }} \
+      --fail-on ERR
+```
+
+`--fail-on` accepts `ERR` and `WARN` only; any other value is a usage error (exit `2`).
+
 Install `oasdiff` once, or point at a binary with `--oasdiff PATH` / `$OASDIFF_BIN`:
 
 ```bash
