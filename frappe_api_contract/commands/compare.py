@@ -6,7 +6,6 @@ from pathlib import Path
 import click
 import frappe
 from frappe.commands import pass_context
-from frappe.exceptions import SiteNotSpecifiedError
 from frappe.utils.bench_helper import CliCtxObj
 
 from frappe_api_contract.commands.generate import (
@@ -56,16 +55,23 @@ def compare_api_contract(
 	oasdiff_binary: str | None = None,
 	verbose: bool = False,
 ) -> None:
-	"""Detect breaking API changes between a git revision and the working tree."""
-	if not context.sites:
-		raise SiteNotSpecifiedError
+	"""Detect breaking API changes between a git revision and the working tree.
 
+	The site is optional: comparison reads the code and git, never the database.
+	"""
 	console = Console(verbose or context.verbose)
-	frappe.init(site=context.sites[0])
+	site = context.sites[0] if context.sites else None
+	initialized = False
+
+	if site:
+		frappe.init(site=site)
+		initialized = True
+
 	try:
 		executable = find_binary(oasdiff_binary)
 		console.detail(f"Comparing with {executable}")
-		connect_site(console)
+		if site:
+			connect_site(console)
 		app_paths = resolve_app(require_option(app, "Backend Frappe application (--app)", "--app"))
 		folder = resolve_api_folder(
 			require_option(
@@ -93,4 +99,5 @@ def compare_api_contract(
 	except ContractError as exc:
 		raise CommandError(str(exc)) from exc
 	finally:
-		frappe.destroy()
+		if initialized:
+			frappe.destroy()

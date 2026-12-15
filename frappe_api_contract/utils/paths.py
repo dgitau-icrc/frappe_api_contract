@@ -34,25 +34,51 @@ def resolve_input_path(value: str, base: Path) -> Path:
 
 def resolve_app(app: str) -> AppPaths:
 	available = _available_apps()
-	if app not in available:
+	if available and app not in available:
 		raise ContractError(
 			f"Unknown application '{app}'. Applications available here: {', '.join(available)}."
 		)
 
-	try:
-		package = Path(frappe.get_app_path(app)).resolve()
-	except Exception as exc:
-		raise ContractError(f"Application '{app}' cannot be imported: {exc}") from exc
+	package = _app_package(app)
+	if package is None:
+		raise ContractError(
+			f"Application '{app}' cannot be imported and {bench_path() / 'apps' / app / app} "
+			"does not exist. Run the command from a bench that has the application installed."
+		)
 
 	return AppPaths(name=app, package=package, root=package.parent)
 
 
-def _available_apps() -> list[str]:
-	"""Applications installed on the site, or every app on the bench without a database."""
+def _app_package(app: str) -> Path | None:
+	"""The app's Python package: importable in a bench, else found next to the bench."""
 	try:
-		return frappe.get_installed_apps()
+		return Path(frappe.get_app_path(app)).resolve()
 	except Exception:
-		return frappe.get_all_apps()
+		candidate = (bench_path() / "apps" / app / app).resolve()
+		return candidate if candidate.is_dir() else None
+
+
+def _available_apps() -> list[str]:
+	"""Applications installed on the site, every app on the bench, or the apps folder.
+
+	Without a site ``frappe.get_installed_apps`` cannot answer, so the list comes from
+	``sites/apps.txt`` instead: a site is not needed to read the code a bench carries.
+	"""
+	for resolver in (
+		lambda: frappe.get_installed_apps(),
+		lambda: frappe.get_all_apps(with_internal_apps=False, sites_path=str(bench_path() / "sites")),
+	):
+		try:
+			apps = resolver()
+		except Exception:
+			continue
+		if apps:
+			return list(apps)
+
+	folder = bench_path() / "apps"
+	if not folder.is_dir():
+		return []
+	return sorted(path.name for path in folder.iterdir() if (path / path.name).is_dir())
 
 
 def resolve_api_folder(value: str, app: AppPaths) -> Path:
@@ -92,6 +118,20 @@ def resolve_frontend_folder(value: str | None, app: AppPaths) -> Path | None:
 def resolve_site_spec_file(app: str) -> Path:
 	"""Where the contract is published for this site: ``sites/<site>/openapi/<app>.json``."""
 	return Path(frappe.get_site_path("openapi")) / f"{app}.json"
+
+
+def resolve_spec_file(value: str, app: AppPaths) -> Path:
+	"""Resolve --spec-file to the JSON file that receives the OpenAPI document."""
+	path = resolve_input_path(value, app.root)
+	if path.suffix.lower() != ".json":
+		raise ContractError(
+			f"--spec-file must be a .json file: {path}. "
+			"Pass a file such as openapi.json; see --frontend-output for the declarations."
+		)
+	if path.is_dir():
+		raise ContractError(f"--spec-file must be a file, not a directory: {path}")
+
+	return path
 
 
 def resolve_frontend_output(frontend: Path, value: str | None) -> Path:

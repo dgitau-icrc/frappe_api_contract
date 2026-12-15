@@ -10,6 +10,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.generator.pipeline import ContractRequest, run
 from frappe_api_contract.tests.support import (
 	ApiPackage,
@@ -39,13 +40,30 @@ def list_items(limit: int = 10) -> list[Item]:
 	return []
 '''
 
+DOCTYPES = {
+	"module/__init__.py": "",
+	"module/doctype/__init__.py": "",
+	"module/doctype/task/__init__.py": "",
+	"module/doctype/task/task.json": '{"name": "Task"}',
+	"module/doctype/task/task.py": '''
+import frappe
+
+
+class Task:
+	@frappe.whitelist()
+	def complete(self, status: str = "done") -> str:
+		"""Complete the task."""
+		return status
+''',
+}
+
 
 class CheckModeTest(unittest.TestCase):
 	def setUp(self) -> None:
 		reset_frappe_stub()
 		self._temporary = tempfile.TemporaryDirectory(prefix="fac-check-")
 		self.root = Path(self._temporary.name)
-		self._package = ApiPackage({"sample.py": SAMPLE})
+		self._package = ApiPackage({"sample.py": SAMPLE}, extra=DOCTYPES)
 		self.package = self._package.__enter__()
 		self.tools = self.root / "tools"
 		install_fake_openapi_typescript(self.tools)
@@ -62,11 +80,23 @@ class CheckModeTest(unittest.TestCase):
 		self._package.__exit__(None, None, None)
 		self._temporary.cleanup()
 
-	def request(self, check: bool, frontend: bool = True) -> ContractRequest:
+	def request(
+		self,
+		check: bool,
+		frontend: bool = True,
+		*,
+		spec_file: Path | None = None,
+		site: bool = True,
+		scan_folder: Path | None = None,
+		include_doctype_methods: bool = False,
+	) -> ContractRequest:
 		return ContractRequest(
 			app=self.package.app,
 			api_folder=self.package.api_folder,
-			site_spec_file=self.site_spec_file,
+			site_spec_file=self.site_spec_file if site else None,
+			spec_file=spec_file,
+			scan_folder=scan_folder,
+			include_doctype_methods=include_doctype_methods,
 			frontend=self.frontend if frontend else None,
 			typescript_folder=self.typescript_folder if frontend else None,
 			check=check,
@@ -80,10 +110,10 @@ class CheckModeTest(unittest.TestCase):
 		self.assertEqual(code, 0)
 		return output.getvalue()
 
-	def check(self, frontend: bool = True) -> tuple[int, str]:
+	def check(self, frontend: bool = True, **options) -> tuple[int, str]:
 		output = io.StringIO()
 		with redirect_stdout(output):
-			code = run(self.request(check=True, frontend=frontend))
+			code = run(self.request(check=True, frontend=frontend, **options))
 		return code, output.getvalue()
 
 	def test_generation_writes_the_site_copy_and_the_declarations(self) -> None:
@@ -182,6 +212,59 @@ class CheckModeTest(unittest.TestCase):
 		after = {path: path.stat().st_mtime_ns for path in self.root.rglob("*") if path.is_file()}
 		self.assertEqual(before, after)
 		self.assertEqual([path for path in self.root.rglob("frappe-api-contract-*")], [])
+
+	def test_spec_file_is_written_without_a_site(self) -> None:
+		spec_file = self.root / "contract" / "openapi.json"
+		output = io.StringIO()
+		with redirect_stdout(output):
+			code = run(self.request(check=False, frontend=False, site=False, spec_file=spec_file))
+
+		self.assertEqual(code, 0)
+		self.assertTrue(spec_file.is_file())
+		self.assertIn("Wrote the specification", output.getvalue())
+		self.assertFalse(self.site_spec_file.exists())
+
+	def test_check_mode_never_writes_the_spec_file(self) -> None:
+		spec_file = self.root / "openapi.json"
+		output = io.StringIO()
+		with redirect_stdout(output):
+			code = run(self.request(check=True, frontend=False, site=False, spec_file=spec_file))
+
+		self.assertEqual(code, 0)
+		self.assertFalse(spec_file.exists())
+		self.assertIn("[SKIP] Specification file", output.getvalue())
+
+	def test_nothing_to_write_is_reported(self) -> None:
+		with self.assertRaises(ContractError) as raised:
+			run(self.request(check=False, frontend=False, site=False))
+
+		self.assertIn("Nothing to write", str(raised.exception))
+
+	def test_application_scope_documents_doctype_methods(self) -> None:
+		output = io.StringIO()
+		with redirect_stdout(output):
+			code = run(
+				self.request(
+					check=False,
+					frontend=False,
+					scan_folder=self.package.package,
+					include_doctype_methods=True,
+				)
+			)
+
+		self.assertEqual(code, 0)
+		document = json.loads(self.site_spec_file.read_text(encoding="utf-8"))
+		operation = document["paths"]["/api/method/run_doc_method"]["post"]
+		self.assertEqual(operation["x-frappe-doctype-methods"][0]["doctype"], "Task")
+
+	def test_check_mode_reports_the_doctype_methods(self) -> None:
+		code, output = self.check(
+			scan_folder=self.package.package,
+			include_doctype_methods=True,
+		)
+
+		self.assertEqual(code, 1)  # the declarations were never generated in this test
+		self.assertIn("[PASS] DocType controller methods (1 method(s))", output)
 
 
 if __name__ == "__main__":

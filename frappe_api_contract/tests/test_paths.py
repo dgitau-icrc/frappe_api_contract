@@ -46,6 +46,29 @@ class AppResolutionTest(unittest.TestCase):
 		self.assertEqual(resolved.package, self.package.resolve())
 		self.assertEqual(resolved.root, self.root.resolve())
 
+	def test_resolve_app_falls_back_to_the_apps_folder_without_a_site(self) -> None:
+		with (
+			mock.patch.object(frappe, "get_installed_apps", side_effect=RuntimeError("no site")),
+			mock.patch.object(frappe, "get_all_apps", return_value=[]),
+			mock.patch.object(frappe, "get_app_path", side_effect=RuntimeError("not importable")),
+			mock.patch.object(frappe.utils, "get_bench_path", return_value=str(Path(self._temporary.name))),
+		):
+			resolved = paths.resolve_app("demo_app")
+
+		self.assertEqual(resolved.package, self.package.resolve())
+		self.assertEqual(resolved.root, self.root.resolve())
+
+	def test_an_app_that_is_neither_importable_nor_on_disk_is_rejected(self) -> None:
+		with (
+			mock.patch.object(frappe, "get_installed_apps", return_value=["missing_app"]),
+			mock.patch.object(frappe, "get_app_path", side_effect=RuntimeError("not importable")),
+			mock.patch.object(frappe.utils, "get_bench_path", return_value=str(Path(self._temporary.name))),
+		):
+			with self.assertRaises(ContractError) as raised:
+				paths.resolve_app("missing_app")
+
+		self.assertIn("does not exist", str(raised.exception))
+
 
 class ApiFolderTest(unittest.TestCase):
 	def setUp(self) -> None:
@@ -163,6 +186,45 @@ class FrontendPathTest(unittest.TestCase):
 			paths.resolve_frontend_output(frontend, "../outside")
 		with self.assertRaises(ContractError):
 			paths.resolve_frontend_output(frontend, "/tmp/absolute")
+
+
+class SpecFileTest(unittest.TestCase):
+	def setUp(self) -> None:
+		self._temporary = tempfile.TemporaryDirectory(prefix="fac-spec-file-")
+		self.root = Path(self._temporary.name) / "apps" / "demo_app"
+		self.package = self.root / "demo_app"
+		self.package.mkdir(parents=True)
+		self.app = paths.AppPaths(name="demo_app", package=self.package.resolve(), root=self.root.resolve())
+
+	def tearDown(self) -> None:
+		self._temporary.cleanup()
+
+	def test_relative_spec_file_is_taken_from_the_app_root(self) -> None:
+		self.assertEqual(
+			paths.resolve_spec_file("openapi.json", self.app), self.root.resolve() / "openapi.json"
+		)
+
+	def test_spec_file_accepts_a_nested_relative_path(self) -> None:
+		self.assertEqual(
+			paths.resolve_spec_file("docs/api/contract.json", self.app),
+			self.root.resolve() / "docs" / "api" / "contract.json",
+		)
+
+	def test_spec_file_accepts_an_absolute_path(self) -> None:
+		target = Path(self._temporary.name) / "elsewhere" / "contract.json"
+		self.assertEqual(paths.resolve_spec_file(str(target), self.app), target.resolve())
+
+	def test_spec_file_must_be_json(self) -> None:
+		with self.assertRaises(ContractError) as raised:
+			paths.resolve_spec_file("openapi.yaml", self.app)
+
+		self.assertIn("must be a .json file", str(raised.exception))
+
+	def test_spec_file_cannot_be_a_directory(self) -> None:
+		(self.root / "openapi.json").mkdir()
+
+		with self.assertRaises(ContractError):
+			paths.resolve_spec_file("openapi.json", self.app)
 
 
 if __name__ == "__main__":

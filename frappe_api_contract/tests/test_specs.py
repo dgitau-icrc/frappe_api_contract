@@ -102,5 +102,70 @@ class ScanSpecsTest(unittest.TestCase):
 			specs.read_spec(spec)
 
 
+GROUPED = {
+	"openapi": "3.0.3",
+	"info": {"title": "demo_app API", "version": "1.2.3"},
+	"paths": {
+		"/api/method/demo_app.api.reports.monthly": {
+			"parameters": [],
+			"get": {
+				"operationId": "monthly_get",
+				"summary": "Monthly report.",
+				"tags": ["demo_app.api.reports"],
+			},
+		},
+		"/api/method/demo_app.api.user.list": {
+			"get": {"operationId": "list_get", "summary": "List.", "tags": ["demo_app.api.user"]},
+			"post": {"operationId": "list_post", "summary": "Create.", "tags": ["demo_app.api.user"]},
+		},
+		"/api/method/run_doc_method": {
+			"post": {
+				"operationId": "run_doc_method_post",
+				"summary": "Run a controller method.",
+				"tags": ["DocType methods"],
+				"x-frappe-doctype-methods": [{"doctype": "Task", "method": "complete"}],
+			}
+		},
+	},
+}
+
+
+class NavigationTest(unittest.TestCase):
+	def test_operations_are_sorted_by_tag_path_and_method(self) -> None:
+		found = specs.operations(GROUPED)
+
+		self.assertEqual(
+			[(item.tag, item.method, item.path) for item in found],
+			[
+				("demo_app.api.reports", "GET", "/api/method/demo_app.api.reports.monthly"),
+				("demo_app.api.user", "GET", "/api/method/demo_app.api.user.list"),
+				("demo_app.api.user", "POST", "/api/method/demo_app.api.user.list"),
+				("DocType methods", "POST", "/api/method/run_doc_method"),
+			],
+		)
+
+	def test_operation_groups_follow_the_tags(self) -> None:
+		groups = specs.operation_groups(GROUPED)
+
+		self.assertEqual(
+			[group.tag for group in groups],
+			["demo_app.api.reports", "demo_app.api.user", "DocType methods"],
+		)
+		self.assertEqual(len(groups[1].operations), 2)
+		self.assertEqual(groups[1].operations[1].operation_id, "list_post")
+
+	def test_method_counts_follow_the_method_order(self) -> None:
+		self.assertEqual(specs.method_counts(GROUPED), {"GET": 2, "POST": 2})
+
+	def test_controller_methods_are_read_from_the_extension(self) -> None:
+		self.assertEqual(specs.controller_methods(GROUPED), [{"doctype": "Task", "method": "complete"}])
+		self.assertEqual(specs.controller_methods(DOCUMENT), [])
+
+	def test_an_empty_document_has_no_navigation(self) -> None:
+		self.assertEqual(specs.operations({}), [])
+		self.assertEqual(specs.operation_groups({}), [])
+		self.assertEqual(specs.method_counts({}), {})
+
+
 if __name__ == "__main__":
 	unittest.main()

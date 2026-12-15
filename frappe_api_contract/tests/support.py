@@ -250,9 +250,16 @@ def reset_frappe_stub() -> None:
 class ApiPackage:
 	"""A temporary Frappe app package with the given API modules."""
 
-	def __init__(self, files: dict[str, str], app: str = "demo_app"):
+	def __init__(
+		self,
+		files: dict[str, str],
+		app: str = "demo_app",
+		*,
+		extra: dict[str, str] | None = None,
+	):
 		self.app = app
 		self.files = files
+		self.extra = extra or {}
 		self._temporary = tempfile.TemporaryDirectory(prefix="fac-package-")
 		self.root = Path(self._temporary.name) / "apps" / app
 		self.package = self.root / app
@@ -264,6 +271,10 @@ class ApiPackage:
 		(self.api_folder / "__init__.py").write_text("", encoding="utf-8")
 		for name, source in self.files.items():
 			path = self.api_folder / name
+			path.parent.mkdir(parents=True, exist_ok=True)
+			path.write_text(source, encoding="utf-8")
+		for name, source in self.extra.items():
+			path = self.package / name
 			path.parent.mkdir(parents=True, exist_ok=True)
 			path.write_text(source, encoding="utf-8")
 		sys.path.insert(0, str(self.root))

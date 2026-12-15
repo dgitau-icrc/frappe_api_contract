@@ -30,6 +30,22 @@ PRIMITIVE_SCHEMAS: dict[Any, dict] = {
 	Path: {"type": "string"},
 }
 
+PRIMITIVE_EXAMPLES: dict[Any, Any] = {
+	str: "string",
+	int: 0,
+	float: 0.0,
+	bool: True,
+	bytes: "",
+	bytearray: "",
+	decimal.Decimal: 0.0,
+	uuid.UUID: "00000000-0000-0000-0000-000000000000",
+	datetime.date: "2024-01-31",
+	datetime.datetime: "2024-01-31 12:00:00",
+	datetime.time: "12:00:00",
+	datetime.timedelta: 0,
+	Path: "/path/to/file",
+}
+
 SERIALIZABLE_DEFAULTS = (str, int, float, bool)
 
 ARRAY_ORIGINS = {
@@ -54,6 +70,7 @@ class SchemaBuilder:
 		self.schemas: dict[str, dict] = {}
 		self.diagnostics: list[str] = []
 		self._names_by_type: dict[Any, str] = {}
+		self._examples_in_progress: set[Any] = set()
 
 	def build(self, annotation: Any) -> dict:
 		if annotation is inspect.Parameter.empty or annotation is Any or annotation is object:
@@ -69,6 +86,117 @@ class SchemaBuilder:
 			return self._build_generic(annotation, origin)
 
 		return self._build_type(annotation)
+
+	def example(self, annotation: Any) -> Any:
+		"""A deterministic JSON value that illustrates ``annotation``, or ``None``."""
+		if annotation is inspect.Parameter.empty or annotation is Any or annotation is object:
+			return None
+		if isinstance(annotation, str) or annotation is None or annotation is type(None):
+			return None
+
+		origin = typing.get_origin(annotation)
+		if origin is not None:
+			return self._example_generic(annotation, origin)
+
+		return self._example_type(annotation)
+
+	def _example_generic(self, annotation: Any, origin: Any) -> Any:
+		args = typing.get_args(annotation)
+
+		if origin in (typing.Union, types.UnionType):
+			for arg in args:
+				if arg is type(None):
+					continue
+				value = self.example(arg)
+				if value is not None:
+					return value
+			return None
+		if origin is typing.Annotated:
+			return self.example(args[0]) if args else None
+		if origin is typing.Literal:
+			if not args:
+				return None
+			return args[0].value if isinstance(args[0], enum.Enum) else args[0]
+		if origin is tuple:
+			if len(args) == 2 and args[1] is Ellipsis:
+				value = self.example(args[0])
+				return [] if value is None else [value]
+			return [value for value in (self.example(arg) for arg in args) if value is not None]
+		if origin in MAPPING_ORIGINS:
+			value = self.example(args[1]) if len(args) == 2 else None
+			return {} if value is None else {"key": value}
+		if origin in ARRAY_ORIGINS:
+			value = self.example(args[0]) if args else None
+			return [] if value is None else [value]
+
+		return None
+
+	def _example_type(self, annotation: Any) -> Any:
+		if not isinstance(annotation, type):
+			if isinstance(annotation, typing.TypeVar) and annotation.__bound__ is not None:
+				return self.example(annotation.__bound__)
+			if hasattr(annotation, "__supertype__"):
+				return self.example(annotation.__supertype__)
+			return None
+
+		if annotation in PRIMITIVE_EXAMPLES:
+			return PRIMITIVE_EXAMPLES[annotation]
+		if issubclass(annotation, enum.Enum):
+			members = list(annotation)
+			return members[0].value if members else None
+
+		for base, value in PRIMITIVE_EXAMPLES.items():
+			if isinstance(base, type) and issubclass(annotation, base):
+				return value
+
+		if annotation in self._examples_in_progress:
+			return None
+		if (
+			typing.is_typeddict(annotation)
+			or dataclasses.is_dataclass(annotation)
+			or self._is_pydantic_model(annotation)
+		):
+			self._examples_in_progress.add(annotation)
+			try:
+				return self._object_example(annotation)
+			finally:
+				self._examples_in_progress.discard(annotation)
+
+		if issubclass(annotation, dict):
+			return {}
+		if issubclass(annotation, (list, set, frozenset, tuple)):
+			return []
+		return None
+
+	def _object_example(self, cls: type) -> dict:
+		if typing.is_typeddict(cls):
+			hints = self._hints(cls)
+			return {
+				name: value
+				for name, value in ((name, self.example(hint)) for name, hint in hints.items())
+				if value is not None
+			}
+
+		example: dict = {}
+		if dataclasses.is_dataclass(cls):
+			hints = self._hints(cls)
+			for field in dataclasses.fields(cls):
+				value = None
+				if field.default is not dataclasses.MISSING:
+					value = self.json_default(field.default)
+				if value is None:
+					value = self.example(hints.get(field.name, field.type))
+				if value is not None:
+					example[field.name] = value
+			return example
+
+		for name, field in cls.model_fields.items():  # type: ignore[attr-defined]
+			value = self.json_default(field.default)
+			if value is None:
+				value = self.example(field.annotation)
+			if value is not None:
+				example[name] = value
+		return example
 
 	def add_named(self, name: str, schema: dict) -> dict:
 		"""Register a component schema under a fixed name and return a reference to it."""

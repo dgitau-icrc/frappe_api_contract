@@ -66,9 +66,43 @@ class SwaggerPageTest(unittest.TestCase):
 		self.assertEqual(json.loads(context.document_json), DOCUMENT)
 		self.assertEqual(context.problems, [])
 		self.assertEqual(context.title, "API contracts")
-		self.assertEqual(context.site, "demo.localhost")
-		self.assertEqual(context.folder, "sites/demo.localhost/openapi")
 		self.assertEqual(context.no_cache, 1)
+		self.assertNotIn("site", context)
+		self.assertNotIn("folder", context)
+		self.assertEqual(context.operation_count, 1)
+		self.assertEqual(context.method_counts, {"GET": 1})
+		self.assertEqual([group.tag for group in context.operation_groups], ["default"])
+		self.assertEqual(context.controller_method_count, 0)
+		self.assertEqual(context.csrf_token, "")
+
+	def test_context_navigates_doctype_methods(self) -> None:
+		document = {
+			"openapi": "3.0.3",
+			"info": {"title": "demo_app API", "version": "1.2.3"},
+			"paths": {
+				"/api/method/demo_app.api.ping": {"get": {"operationId": "ping", "tags": ["demo_app.api"]}},
+				"/api/method/run_doc_method": {
+					"post": {
+						"operationId": "run_doc_method_post",
+						"tags": ["DocType methods"],
+						"x-frappe-doctype-methods": [
+							{"doctype": "Task", "method": "complete"},
+							{"doctype": "Task", "method": "snooze"},
+						],
+					}
+				},
+			},
+		}
+		(self.site / "openapi" / "demo_app.json").write_text(json.dumps(document), encoding="utf-8")
+		context = Context()
+
+		swagger.get_context(context)
+
+		self.assertEqual(context.controller_method_count, 2)
+		self.assertEqual(
+			[group.tag for group in context.operation_groups], ["demo_app.api", "DocType methods"]
+		)
+		self.assertEqual(context.operation_count, 2)
 
 	def test_context_is_empty_without_published_contracts(self) -> None:
 		for path in (self.site / "openapi").glob("*.json"):
@@ -80,7 +114,8 @@ class SwaggerPageTest(unittest.TestCase):
 		self.assertEqual(context.specs, [])
 		self.assertIsNone(context.selected)
 		self.assertEqual(json.loads(context.document_json), {})
-		self.assertEqual(context.site, "demo.localhost")
+		self.assertEqual(context.operation_groups, [])
+		self.assertEqual(context.operation_count, 0)
 
 	def test_selected_app_comes_from_the_query_string(self) -> None:
 		frappe.form_dict = {"app": "missing_app"}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import tempfile
@@ -56,13 +57,39 @@ def ping(status: str) -> str:
 	return "pong"
 '''
 
+APPLICATION_FILES = {
+	"module/__init__.py": "",
+	"module/tools.py": '''
+import frappe
+
+
+@frappe.whitelist()
+def ping() -> str:
+	"""Ping from a module."""
+	return "pong"
+''',
+	"module/doctype/__init__.py": "",
+	"module/doctype/task/__init__.py": "",
+	"module/doctype/task/task.json": '{"name": "Task"}',
+	"module/doctype/task/task.py": '''
+import frappe
+
+
+class Task:
+	@frappe.whitelist()
+	def complete(self, status: str = "done") -> str:
+		"""Complete the task."""
+		return status
+''',
+}
+
 
 @unittest.skipIf(CliRunner is None, "click is not installed")
 class CommandTest(unittest.TestCase):
 	def setUp(self) -> None:
 		reset_frappe_stub()
 		self._temporary = tempfile.TemporaryDirectory(prefix="fac-cli-")
-		self._package = ApiPackage({"sample.py": SAMPLE})
+		self._package = ApiPackage({"sample.py": SAMPLE}, extra=APPLICATION_FILES)
 		self.package = self._package.__enter__()
 		app = self.package.app
 		patches = [
@@ -86,18 +113,21 @@ class CommandTest(unittest.TestCase):
 		self._package.__exit__(None, None, None)
 		self._temporary.cleanup()
 
-	def invoke(self, **options):
+	def invoke(self, sites: list[str] | None = None, **options):
 		return self.runner.invoke(
 			generate_api_contract,
 			self.arguments(options),
-			obj=CliCtxObj(["test_site"], False, False, False),
+			obj=CliCtxObj(["test_site"] if sites is None else sites, False, False, False),
 		)
 
-	def invoke_compare(self, **options):
+	def published(self) -> Path:
+		return Path(self.site_path("openapi")) / f"{self.package.app}.json"
+
+	def invoke_compare(self, sites: list[str] | None = None, **options):
 		return self.runner.invoke(
 			compare_api_contract,
 			self.arguments(options),
-			obj=CliCtxObj(["test_site"], False, False, False),
+			obj=CliCtxObj(["test_site"] if sites is None else sites, False, False, False),
 		)
 
 	@staticmethod
@@ -164,8 +194,9 @@ class CommandTest(unittest.TestCase):
 		with mock.patch("frappe.get_site_path", side_effect=RuntimeError("no site")):
 			result = self.invoke(app=self.package.app, api_folder=self.package.api_folder)
 
-		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertEqual(result.exit_code, 2, result.output)
 		self.assertIn("will not be published", result.output)
+		self.assertIn("Nothing to write", result.output)
 		self.assertFalse((self.package.root / "openapi").exists())
 
 	def test_frontend_defaults_to_the_app_frontend_folder(self) -> None:
@@ -244,6 +275,113 @@ class CommandTest(unittest.TestCase):
 		self.assertEqual(result.exit_code, 2, result.output)
 		self.assertIn("Unknown application", result.output)
 		self.assertIsInstance(result.exception, (CommandError, SystemExit))
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_works_without_a_site(self) -> None:
+		self.commit()
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(
+			sites=[],
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+
+	def test_the_site_is_optional_and_the_spec_file_is_written(self) -> None:
+		result = self.invoke(
+			sites=[],
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			spec_file="openapi.json",
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		written = self.package.root / "openapi.json"
+		self.assertTrue(written.is_file())
+		document = json.loads(written.read_text(encoding="utf-8"))
+		self.assertIn("/api/method/demo_app.api.sample.ping", document["paths"])
+		self.assertIn("Wrote the specification", result.output)
+		self.assertFalse(self.published().exists())
+
+	def test_without_a_site_and_without_output_it_reports_nothing_to_write(self) -> None:
+		result = self.invoke(sites=[], app=self.package.app, api_folder=self.package.api_folder)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("Nothing to write", result.output)
+
+	def test_skip_frontend_types_writes_the_specification_only(self) -> None:
+		frontend = self.package.root / "frontend"
+		frontend.mkdir()
+
+		result = self.invoke(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			skip_frontend_types=True,
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertTrue(self.published().is_file())
+		self.assertFalse((frontend / "src").exists())
+
+	def test_scope_app_documents_the_application_but_only_types_the_api_folder(self) -> None:
+		frontend = self.package.root / "frontend"
+		frontend.mkdir()
+		tools = Path(self._temporary.name) / "tools"
+		install_fake_openapi_typescript(tools)
+
+		with mock.patch("frappe_api_contract.generator.typescript.tool_root", return_value=tools):
+			result = self.invoke(app=self.package.app, scope="app")
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		document = json.loads(self.published().read_text(encoding="utf-8"))
+		self.assertIn("/api/method/demo_app.module.tools.ping", document["paths"])
+		self.assertIn("/api/method/run_doc_method", document["paths"])
+		methods = document["paths"]["/api/method/run_doc_method"]["post"]["x-frappe-doctype-methods"]
+		self.assertEqual([(item["doctype"], item["method"]) for item in methods], [("Task", "complete")])
+
+		declarations = frontend / "src" / "types" / "api"
+		self.assertTrue((declarations / "sample.ts").is_file())
+		self.assertFalse((declarations / "module").exists())
+
+	def test_scope_app_can_exclude_doctype_controller_methods(self) -> None:
+		result = self.invoke(
+			app=self.package.app,
+			scope="app",
+			exclude_doctype_methods=True,
+			skip_frontend_types=True,
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		document = json.loads(self.published().read_text(encoding="utf-8"))
+		self.assertNotIn("/api/method/run_doc_method", document["paths"])
+		self.assertIn("/api/method/demo_app.module.tools.ping", document["paths"])
+
+	def test_check_mode_never_writes_the_spec_file(self) -> None:
+		result = self.invoke(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			spec_file="openapi.json",
+			check=True,
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("[SKIP] Specification file", result.output)
+		self.assertFalse((self.package.root / "openapi.json").exists())
+
+	def test_spec_file_must_be_json(self) -> None:
+		result = self.invoke(
+			sites=[],
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			spec_file="openapi.yaml",
+		)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("must be a .json file", result.output)
 
 
 if __name__ == "__main__":

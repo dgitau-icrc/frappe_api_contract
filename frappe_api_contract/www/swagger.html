@@ -1,82 +1,1425 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>API contracts</title>
+	<title>API contracts{% if selected %} · {{ selected.app }}{% endif %}</title>
 	<link rel="stylesheet" href="{{ swagger_assets.css }}">
 	<style>
-		body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f6f7f9; }
-		header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; padding: 0.9rem 1.2rem; background: #1f272e; color: #f6f7f9; }
-		header h1 { font-size: 1rem; font-weight: 600; margin: 0 1rem 0 0; }
-		header label { font-size: 0.85rem; opacity: 0.85; }
-		header select { margin-left: 0.4rem; padding: 0.3rem 0.4rem; border-radius: 4px; border: 1px solid #4c5866; background: #2c3540; color: inherit; }
-		.meta { font-size: 0.78rem; opacity: 0.75; }
-		.notice { margin: 1rem 1.2rem 0; padding: 0.75rem 1rem; border-radius: 6px; background: #fff3cd; border: 1px solid #ffe08a; font-size: 0.85rem; }
-		.notice code { word-break: break-all; }
-		.empty { margin: 2rem 1.2rem; font-size: 0.9rem; line-height: 1.6; color: #2c3540; }
-		.empty h2 { font-size: 1rem; margin: 0 0 0.6rem; }
-		.empty pre { background: #eceff3; padding: 0.75rem 0.9rem; border-radius: 6px; overflow-x: auto; }
-		.empty code { background: #eceff3; padding: 0.15rem 0.35rem; border-radius: 3px; }
+		:root {
+			color-scheme: light;
+			--bg: #f4f6f9;
+			--surface: #ffffff;
+			--surface-2: #eef1f5;
+			--surface-3: #e4e9ef;
+			--text: #1f272e;
+			--muted: #5b6873;
+			--border: #dce3ea;
+			--accent: #1a73e8;
+			--accent-soft: #e6f0fe;
+			--get: #1a7f37;
+			--post: #0b6bcb;
+			--put: #9a6700;
+			--patch: #8250df;
+			--delete: #cf222e;
+			--other: #57606a;
+			--shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 10px 30px rgba(16, 24, 40, 0.07);
+			--sidebar-width: 326px;
+			--topbar-height: 60px;
+			--mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+		}
+		html[data-theme="dark"] {
+			color-scheme: dark;
+			--bg: #0f141a;
+			--surface: #161d25;
+			--surface-2: #1d2630;
+			--surface-3: #26313d;
+			--text: #e6edf3;
+			--muted: #9aa8b5;
+			--border: #2a3541;
+			--accent: #4aabff;
+			--accent-soft: #12314d;
+			--shadow: none;
+		}
+		* { box-sizing: border-box; }
+		html, body { margin: 0; padding: 0; }
+		body {
+			background: var(--bg);
+			color: var(--text);
+			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+			font-size: 14px;
+			line-height: 1.5;
+		}
+		code, pre, .mono { font-family: var(--mono); }
+
+		.topbar {
+			position: sticky;
+			top: 0;
+			z-index: 40;
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			justify-content: space-between;
+			gap: 0.75rem 1rem;
+			min-height: var(--topbar-height);
+			padding: 0.6rem 1rem;
+			background: var(--surface);
+			border-bottom: 1px solid var(--border);
+			box-shadow: var(--shadow);
+		}
+		.topbar__lead, .topbar__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+		.brand { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 650; letter-spacing: 0.01em; }
+		.brand__mark {
+			display: inline-grid;
+			place-items: center;
+			width: 28px;
+			height: 28px;
+			border-radius: 8px;
+			background: linear-gradient(135deg, var(--accent), #7c4dff);
+			color: #fff;
+			font-size: 13px;
+			font-weight: 700;
+		}
+		.chip {
+			display: inline-flex;
+			align-items: center;
+			gap: 0.35rem;
+			padding: 0.2rem 0.55rem;
+			border: 1px solid var(--border);
+			border-radius: 999px;
+			background: var(--surface-2);
+			font-size: 0.78rem;
+			font-weight: 600;
+		}
+		.chip--muted { color: var(--muted); font-weight: 500; }
+		.field { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; color: var(--muted); }
+		.field select, .field input {
+			min-height: 34px;
+			padding: 0.3rem 0.5rem;
+			border: 1px solid var(--border);
+			border-radius: 8px;
+			background: var(--surface-2);
+			color: var(--text);
+			font-size: 0.85rem;
+		}
+		.field input[type="search"] { width: min(38vw, 300px); }
+		.field input[type="search"]:focus, .field select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+		.button, .icon-button {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			gap: 0.35rem;
+			min-height: 34px;
+			padding: 0.3rem 0.65rem;
+			border: 1px solid var(--border);
+			border-radius: 8px;
+			background: var(--surface-2);
+			color: var(--text);
+			font: inherit;
+			font-size: 0.82rem;
+			cursor: pointer;
+		}
+		.button:hover, .icon-button:hover, .nav-link:hover { background: var(--surface-3); }
+		.icon-button { width: 34px; padding: 0; font-size: 1rem; }
+		.button--primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+		.button--primary:hover { filter: brightness(1.05); background: var(--accent); }
+		#nav-toggle { display: none; }
+
+		.shell { display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); align-items: start; }
+		.sidebar {
+			position: sticky;
+			top: var(--topbar-height);
+			display: flex;
+			flex-direction: column;
+			gap: 1rem;
+			height: calc(100vh - var(--topbar-height));
+			padding: 1rem 0.85rem 1.25rem;
+			overflow-y: auto;
+			background: var(--surface);
+			border-right: 1px solid var(--border);
+		}
+		.sidebar__section { display: flex; flex-direction: column; gap: 0.5rem; }
+		.sidebar h2 {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 0.5rem;
+			margin: 0;
+			font-size: 0.72rem;
+			font-weight: 700;
+			letter-spacing: 0.08em;
+			text-transform: uppercase;
+			color: var(--muted);
+		}
+		.badge {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			min-width: 22px;
+			padding: 0.05rem 0.35rem;
+			border-radius: 999px;
+			background: var(--surface-2);
+			color: var(--muted);
+			font-size: 0.7rem;
+			font-weight: 600;
+		}
+		.app-list { display: flex; flex-direction: column; gap: 0.3rem; margin: 0; padding: 0; list-style: none; }
+		.app-link {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 0.5rem;
+			padding: 0.4rem 0.55rem;
+			border: 1px solid transparent;
+			border-radius: 8px;
+			color: inherit;
+			text-decoration: none;
+			font-size: 0.85rem;
+		}
+		.app-link.is-active { background: var(--accent-soft); border-color: var(--border); font-weight: 600; }
+		.method-summary { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+		.method-filter {
+			display: inline-flex;
+			align-items: center;
+			gap: 0.3rem;
+			padding: 0.12rem 0.4rem 0.12rem 0.22rem;
+			border: 1px solid var(--border);
+			border-radius: 999px;
+			background: var(--surface);
+			color: var(--text);
+			font: inherit;
+			font-size: 0.72rem;
+			cursor: pointer;
+		}
+		.method-filter:hover { background: var(--surface-2); }
+		.method-filter.is-active { border-color: var(--accent); background: var(--accent-soft); }
+		.method-filter .badge { background: var(--surface-3); }
+		.method-filter[data-method="all"] { padding-left: 0.5rem; gap: 0.35rem; }
+		.method-filter:focus-visible, .mini-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		.nav-controls { display: inline-flex; gap: 0.25rem; }
+		.mini-button {
+			padding: 0.1rem 0.4rem;
+			border: 1px solid var(--border);
+			border-radius: 6px;
+			background: var(--surface);
+			color: var(--muted);
+			font: inherit;
+			font-size: 0.66rem;
+			font-weight: 600;
+			letter-spacing: 0.02em;
+			text-transform: none;
+			cursor: pointer;
+		}
+		.mini-button:hover { background: var(--surface-2); color: var(--text); }
+		.nav-filter { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; color: var(--muted); font-size: 0.72rem; }
+		.nav-filter__status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+		.nav-filter.is-empty .nav-filter__status { color: var(--delete); font-weight: 600; }
+		.nav-link mark { padding: 0 0.05rem; border-radius: 2px; background: #ffe58f; color: inherit; }
+		html[data-theme="dark"] .nav-link mark { background: #5c4a00; color: #ffe7a3; }
+		.nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+		.verb {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			min-width: 3.2rem;
+			padding: 0.1rem 0.3rem;
+			border-radius: 4px;
+			color: #fff;
+			font-family: var(--mono);
+			font-size: 0.64rem;
+			font-weight: 700;
+			letter-spacing: 0.03em;
+		}
+		.verb--get { background: var(--get); }
+		.verb--post { background: var(--post); }
+		.verb--put { background: var(--put); }
+		.verb--patch { background: var(--patch); }
+		.verb--delete { background: var(--delete); }
+		.verb--head, .verb--options { background: var(--other); }
+		.verb--count { background: var(--surface-3); color: var(--muted); }
+
+		#endpoint-nav { display: flex; flex-direction: column; gap: 0.45rem; }
+		.nav-group { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface); }
+		.nav-group__title {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 0.5rem;
+			width: 100%;
+			padding: 0.45rem 0.55rem;
+			border: 0;
+			background: var(--surface-2);
+			color: var(--text);
+			font: inherit;
+			font-size: 0.78rem;
+			font-weight: 600;
+			text-align: left;
+			cursor: pointer;
+		}
+		.nav-group__title span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.nav-group__title .badge { background: var(--surface); }
+		.nav-group.is-collapsed .nav-group__list { display: none; }
+		.nav-group__list { display: flex; flex-direction: column; margin: 0; padding: 0.25rem; list-style: none; }
+		.nav-link {
+			display: flex;
+			align-items: flex-start;
+			gap: 0.45rem;
+			padding: 0.35rem 0.4rem;
+			border-radius: 6px;
+			color: inherit;
+			text-decoration: none;
+			font-size: 0.78rem;
+		}
+		.nav-link.is-active { background: var(--accent-soft); }
+		.nav-link__text { display: flex; flex-direction: column; min-width: 0; }
+		.nav-link__path {
+			font-family: var(--mono);
+			font-size: 0.72rem;
+			word-break: break-all;
+			color: var(--text);
+		}
+		.nav-link__summary { color: var(--muted); font-size: 0.72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.nav-empty, .nav-hint { margin: 0; padding: 0.35rem 0.5rem; color: var(--muted); font-size: 0.75rem; }
+
+		.content { min-width: 0; padding: 1.1rem 1.25rem 3rem; }
+		.content__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.9rem; }
+		.content__title { margin: 0; font-size: 1.25rem; font-weight: 650; }
+		.content__meta { color: var(--muted); font-size: 0.8rem; }
+		.notice {
+			margin: 0 0 1rem;
+			padding: 0.75rem 0.9rem;
+			border: 1px solid #ffe08a;
+			border-radius: 10px;
+			background: #fff8e1;
+			color: #5c4500;
+			font-size: 0.85rem;
+		}
+		html[data-theme="dark"] .notice { background: #3a2f10; border-color: #6b5615; color: #ffe7a3; }
+		.empty { max-width: 760px; padding: 1.25rem 1.4rem; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
+		.empty h2 { margin: 0 0 0.5rem; font-size: 1.05rem; }
+		.empty p { margin: 0.5rem 0; color: var(--muted); }
+		.empty pre { overflow-x: auto; padding: 0.75rem 0.9rem; border-radius: 8px; background: var(--surface-2); }
+		.empty code { background: var(--surface-2); padding: 0.1rem 0.3rem; border-radius: 4px; }
 		.empty pre code { background: none; padding: 0; }
-		#swagger-ui { background: #fff; }
+		#swagger-ui { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+		#swagger-ui .topbar { display: none; }
+
+		html[data-theme="dark"] .swagger-ui,
+		html[data-theme="dark"] .swagger-ui .info .title,
+		html[data-theme="dark"] .swagger-ui .opblock-tag,
+		html[data-theme="dark"] .swagger-ui .model-title,
+		html[data-theme="dark"] .swagger-ui table thead tr th,
+		html[data-theme="dark"] .swagger-ui .parameter__name,
+		html[data-theme="dark"] .swagger-ui label,
+		html[data-theme="dark"] .swagger-ui .response-col_status,
+		html[data-theme="dark"] .swagger-ui .opblock-description-wrapper p,
+		html[data-theme="dark"] .swagger-ui .tab li button { color: var(--text); }
+		html[data-theme="dark"] .swagger-ui .opblock-summary-description,
+		html[data-theme="dark"] .swagger-ui .info p,
+		html[data-theme="dark"] .swagger-ui .info li,
+		html[data-theme="dark"] .swagger-ui .markdown p { color: var(--muted); }
+		html[data-theme="dark"] .swagger-ui .opblock .opblock-section-header,
+		html[data-theme="dark"] .swagger-ui .model-box,
+		html[data-theme="dark"] .swagger-ui section.models,
+		html[data-theme="dark"] .swagger-ui .responses-inner,
+		html[data-theme="dark"] .swagger-ui .highlight-code { background: var(--surface-2); }
+		html[data-theme="dark"] .swagger-ui .opblock-tag { border-bottom-color: var(--border); }
+		html[data-theme="dark"] .swagger-ui input[type="text"],
+		html[data-theme="dark"] .swagger-ui input[type="email"],
+		html[data-theme="dark"] .swagger-ui input[type="password"],
+		html[data-theme="dark"] .swagger-ui textarea,
+		html[data-theme="dark"] .swagger-ui select { background: var(--surface); color: var(--text); border-color: var(--border); }
+		html[data-theme="dark"] .swagger-ui .microlight { background: #0d1117 !important; }
+
+		@media (max-width: 1024px) {
+			.shell { grid-template-columns: 1fr; }
+			#nav-toggle { display: inline-flex; }
+			.sidebar {
+				position: fixed;
+				top: var(--topbar-height);
+				left: 0;
+				z-index: 30;
+				width: min(86vw, var(--sidebar-width));
+				transform: translateX(-102%);
+				transition: transform 160ms ease;
+				box-shadow: var(--shadow);
+			}
+			body.nav-open .sidebar { transform: translateX(0); }
+			.field input[type="search"] { width: 100%; }
+		}
+		@media (max-width: 640px) {
+			.topbar__controls { width: 100%; }
+			.field { flex: 1 1 100%; }
+			.button span { display: none; }
+		}
 	</style>
 </head>
+
 <body>
-	<header>
-		<h1>API contracts</h1>
-		{% if specs %}
-			<label>Application
-				<select id="contract-app">
-					{% for spec in specs %}
-						<option value="{{ spec.app }}" {% if selected and spec.app == selected.app %}selected{% endif %}>{{ spec.app }}</option>
-					{% endfor %}
-				</select>
-			</label>
+	<header class="topbar">
+		<div class="topbar__lead">
+			<button class="icon-button" id="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false">☰</button>
+			<span class="brand"><span class="brand__mark">API</span> API contracts</span>
 			{% if selected %}
-				<span class="meta">{{ selected.title }}{% if selected.version %} v{{ selected.version }}{% endif %} · {{ selected.endpoints }} endpoint(s) · {{ selected.path.name }} on {{ site }}</span>
+				<span class="chip">{{ selected.title }}{% if selected.version %} <span class="chip--muted">v{{ selected.version }}</span>{% endif %}</span>
+				<span class="chip chip--muted">{{ operation_count }} operation(s){% if controller_method_count %} · {{ controller_method_count }} DocType method(s){% endif %}</span>
 			{% endif %}
-		{% endif %}
+		</div>
+		<div class="topbar__controls">
+			{% if specs %}
+				<label class="field">Application
+					<select id="contract-app">
+						{% for spec in specs %}
+							<option value="{{ spec.app }}" {% if selected and spec.app == selected.app %}selected{% endif %}>{{ spec.app }} ({{ spec.endpoints }})</option>
+						{% endfor %}
+					</select>
+				</label>
+			{% endif %}
+			{% if selected %}
+				<label class="field search">
+					<input id="nav-search" type="search" placeholder="Search path, method, summary or tag  ( / )" autocomplete="off" spellcheck="false">
+				</label>
+				<button class="button" id="expand-all" type="button" title="Expand every tag and operation">Expand <span>all</span></button>
+				<button class="button" id="collapse-all" type="button" title="Collapse every tag and operation">Collapse <span>all</span></button>
+				<button class="button button--primary" id="download-spec" type="button" title="Download this OpenAPI document">Download <span>JSON</span></button>
+			{% endif %}
+			<button class="icon-button" id="theme-toggle" type="button" title="Switch between light and dark" aria-label="Toggle theme">◐</button>
+		</div>
 	</header>
 
-	{% for problem in problems %}
-		<div class="notice"><strong>Unreadable specification.</strong> <code>{{ problem }}</code></div>
-	{% endfor %}
+	<div class="shell">
+		<aside class="sidebar" id="sidebar" aria-label="Contract navigation">
+			<section class="sidebar__section">
+				<h2>Applications <span class="badge">{{ specs|length }}</span></h2>
+				{% if specs %}
+					<ul class="app-list">
+						{% for spec in specs %}
+							<li>
+								<a class="app-link {% if selected and spec.app == selected.app %}is-active{% endif %}" href="?app={{ spec.app }}">
+									<span>{{ spec.app }}</span>
+									<span class="badge">{{ spec.endpoints }}</span>
+								</a>
+							</li>
+						{% endfor %}
+					</ul>
+				{% else %}
+					<p class="nav-empty">No contract has been published yet.</p>
+				{% endif %}
+			</section>
 
-	{% if not specs %}
-		<div class="empty">
-			<h2>No API contract has been generated for {{ site }} yet.</h2>
-			<p>
-				This page shows the contracts published for <strong>{{ site }}</strong> in
-				<code>{{ folder }}</code>. Generate one from the bench:
-			</p>
-			<pre><code>bench --site {{ site }} generate-api-contract --app &lt;app&gt; --api-folder &lt;package&gt;/api</code></pre>
-			<p>
-				The command writes the specification into the application and publishes a copy to
-				<code>{{ folder }}/&lt;app&gt;.json</code>. Reload this page afterwards.
-			</p>
-		</div>
-	{% else %}
-		<div id="swagger-ui"></div>
-		<script type="application/json" id="contract-spec">{{ document_json|safe }}</script>
-		<script src="{{ swagger_assets.bundle }}"></script>
-		<script>
-			document.getElementById("contract-app").addEventListener("change", function () {
-				window.location.search = "?app=" + encodeURIComponent(this.value);
-			});
-			window.addEventListener("load", function () {
-				var node = document.getElementById("contract-spec");
-				if (!node || !window.SwaggerUIBundle) return;
-				SwaggerUIBundle({
-					spec: JSON.parse(node.textContent),
-					dom_id: "#swagger-ui",
-					deepLinking: true,
-					docExpansion: "list",
-					presets: [SwaggerUIBundle.presets.apis],
-					layout: "BaseLayout",
+			{% if selected %}
+				<section class="sidebar__section">
+					<h2>This contract <span class="badge">{{ operation_count }}</span></h2>
+					<div class="method-summary" id="method-filters" role="group" aria-label="Filter by HTTP method">
+						<button type="button" class="method-filter is-active" data-method="all" aria-pressed="true" title="Show every method">
+							All <span class="badge">{{ operation_count }}</span>
+						</button>
+						{% for method, count in method_counts.items() %}
+							<button type="button" class="method-filter" data-method="{{ method }}" aria-pressed="false" title="Only {{ method }} operations">
+								<span class="verb verb--{{ method|lower }}">{{ method }}</span>
+								<span class="badge">{{ count }}</span>
+							</button>
+						{% endfor %}
+					</div>
+					<div class="nav-filter" id="nav-filter" hidden>
+						<span class="nav-filter__status" id="nav-filter-status" role="status" aria-live="polite"></span>
+						<button type="button" class="mini-button" id="nav-filter-clear">Clear</button>
+					</div>
+					<p class="nav-hint">
+						{{ selected.path.name }}<br>
+						Auth: session cookie or API key
+					</p>
+				</section>
+
+				{% if operation_groups %}
+					<section class="sidebar__section">
+						<h2>
+							Endpoints <span class="badge">{{ operation_count }}</span>
+							<span class="nav-controls">
+								<button type="button" class="mini-button" id="nav-expand-all" title="Expand every group">Expand</button>
+								<button type="button" class="mini-button" id="nav-collapse-all" title="Collapse every group">Collapse</button>
+							</span>
+						</h2>
+						<div id="endpoint-nav">
+							{% for group in operation_groups %}
+								<section class="nav-group" data-group="{{ group.tag }}">
+									<button class="nav-group__title" type="button" data-group-toggle aria-expanded="true">
+										<span>{{ group.tag }}</span>
+										<span class="badge">{{ group.operations|length }}</span>
+									</button>
+									<ul class="nav-group__list">
+										{% for operation in group.operations %}
+											<li>
+												<a class="nav-link"
+													href="#/{{ operation.tag|replace(' ', '%20') }}/{{ operation.operation_id }}"
+													data-tag="{{ operation.tag }}"
+													data-operation-id="{{ operation.operation_id }}"
+													data-method="{{ operation.method }}"
+													data-path="{{ operation.path }}"
+													data-summary="{{ operation.summary }}"
+													title="{{ operation.method }} {{ operation.path }}">
+													<span class="verb verb--{{ operation.method|lower }}">{{ operation.method }}</span>
+													<span class="nav-link__text">
+														<span class="nav-link__path">{{ operation.path }}</span>
+														{% if operation.summary %}<span class="nav-link__summary">{{ operation.summary }}</span>{% endif %}
+													</span>
+												</a>
+											</li>
+										{% endfor %}
+									</ul>
+								</section>
+							{% endfor %}
+						</div>
+					</section>
+				{% endif %}
+			{% endif %}
+		</aside>
+
+		<main class="content">
+			{% for problem in problems %}
+				<div class="notice"><strong>Unreadable specification.</strong> <code>{{ problem }}</code></div>
+			{% endfor %}
+
+			{% if not specs %}
+				<div class="empty">
+					<h2>No API contract has been published yet.</h2>
+					<p>Generate one from the bench, then reload this page:</p>
+					<pre><code>bench generate-api-contract --app &lt;app&gt; --api-folder &lt;package&gt;/api</code></pre>
+					<p>To document every whitelisted method of the application, DocType controller methods included:</p>
+					<pre><code>bench generate-api-contract --app &lt;app&gt; --scope app</code></pre>
+					<p>
+						Publishing is opt-in: without it the command writes the JSON
+						(<code>--spec-file</code>) and the frontend types only.
+					</p>
+				</div>
+			{% elif selected %}
+				<div class="content__head">
+					<h1 class="content__title">{{ selected.title }}</h1>
+					<span class="content__meta">
+						{{ selected.path.name }} · {{ operation_count }} operation(s)
+						{% if controller_method_count %}· {{ controller_method_count }} DocType method(s){% endif %}
+					</span>
+				</div>
+				<div id="swagger-ui"></div>
+			{% else %}
+				<div class="empty">
+					<h2>Unknown application</h2>
+					<p>No contract for that application is published. Pick one of the applications in the sidebar.</p>
+				</div>
+			{% endif %}
+		</main>
+	</div>
+
+	<script type="application/json" id="contract-spec">{{ document_json|safe }}</script>
+	<script src="{{ swagger_assets.bundle }}"></script>
+	<script>
+		(function () {
+			"use strict";
+
+			var CSRF_TOKEN = "{{ csrf_token }}";
+			var APP_NAME = "{{ selected.app if selected else 'openapi' }}";
+			var THEME_KEY = "frappe_api_contract.swagger.theme";
+			var specNode = document.getElementById("contract-spec");
+			var documentSpec = {};
+			try {
+				documentSpec = specNode ? JSON.parse(specNode.textContent || "{}") : {};
+			} catch (error) {
+				documentSpec = {};
+			}
+			var hasDocument = Boolean(documentSpec && documentSpec.paths && Object.keys(documentSpec.paths).length);
+			var methodFilters = new Set();
+			var searchQuery = "";
+			var navLinks = [];
+			var navGroups = [];
+			var methodButtons = [];
+			var filterInput = null;
+			var filterRow = null;
+			var filterStatus = null;
+			var lastMethodSignature = null;
+			var swaggerObserver = null;
+			var swaggerUi = null;
+			var specOperations = [];
+
+			function readTheme() {
+				try {
+					var stored = window.localStorage.getItem(THEME_KEY);
+					if (stored === "light" || stored === "dark") {
+						return stored;
+					}
+				} catch (error) {
+					/* storage is unavailable: fall back to the system preference */
+				}
+				return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+					? "dark"
+					: "light";
+			}
+
+			function applyTheme(theme) {
+				document.documentElement.setAttribute("data-theme", theme);
+			}
+
+			applyTheme(readTheme());
+
+			var themeButton = document.getElementById("theme-toggle");
+			if (themeButton) {
+				themeButton.addEventListener("click", function () {
+					var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+					applyTheme(next);
+					try {
+						window.localStorage.setItem(THEME_KEY, next);
+					} catch (error) {
+						/* ignore: the theme is simply not remembered */
+					}
+				});
+			}
+
+			var appSelect = document.getElementById("contract-app");
+			if (appSelect) {
+				appSelect.addEventListener("change", function () {
+					window.location.search = "?app=" + encodeURIComponent(appSelect.value);
+				});
+			}
+
+			var navToggle = document.getElementById("nav-toggle");
+			if (navToggle) {
+				navToggle.addEventListener("click", function () {
+					var open = document.body.classList.toggle("nav-open");
+					navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+				});
+			}
+
+			document.querySelectorAll("[data-group-toggle]").forEach(function (button) {
+				button.addEventListener("click", function () {
+					var group = button.closest(".nav-group");
+					if (!group) {
+						return;
+					}
+					var collapsed = group.classList.toggle("is-collapsed");
+					button.setAttribute("aria-expanded", collapsed ? "false" : "true");
 				});
 			});
-		</script>
-	{% endif %}
+
+			function markActive(active) {
+				document.querySelectorAll(".nav-link.is-active").forEach(function (link) {
+					if (link !== active) {
+						link.classList.remove("is-active");
+					}
+				});
+				if (active) {
+					active.classList.add("is-active");
+				}
+			}
+
+			function swaggerSystem() {
+				try {
+					if (!swaggerUi) {
+						return null;
+					}
+					return swaggerUi.getSystem ? swaggerUi.getSystem() : swaggerUi;
+				} catch (error) {
+					return null;
+				}
+			}
+
+			function swaggerActions() {
+				var system = swaggerSystem();
+				return system && system.layoutActions ? system.layoutActions : null;
+			}
+
+			// `layoutActions.show` is wrapped by the deep-linking plugin and pushes a history
+			// entry for every call. Dispatching the raw action updates the same state without
+			// touching history, which is what bulk expand/collapse and the sidebar need.
+			function rawShow(key, shown) {
+				var system = swaggerSystem();
+				var store = system && system.getStore ? system.getStore() : null;
+				if (!store || !store.dispatch) {
+					return false;
+				}
+				try {
+					store.dispatch({ type: "layout_show", payload: { thing: key, shown: shown } });
+					return true;
+				} catch (error) {
+					return false;
+				}
+			}
+
+			function showKey(key, shown) {
+				if (rawShow(key, shown)) {
+					return true;
+				}
+				var actions = swaggerActions();
+				if (actions && actions.show) {
+					try {
+						actions.show(key, shown);
+						return true;
+					} catch (error) {
+						return false;
+					}
+				}
+				return false;
+			}
+
+			// Open a tag and one operation inside it, exactly like a Swagger UI deep link.
+			function deepLinkOperation(tag, operationId) {
+				if (!showKey(["operations-tag", tag], true)) {
+					return false;
+				}
+				showKey(["operations", tag, operationId], true);
+				var actions = swaggerActions();
+				if (actions && actions.scrollTo) {
+					try {
+						actions.scrollTo(["operations", tag, operationId]);
+					} catch (error) {
+						/* our own scroll below is the fallback */
+					}
+				}
+				return true;
+			}
+
+			function openAllInSwagger(open) {
+				if (!specOperations.length || !swaggerSystem()) {
+					return false;
+				}
+				var tags = {};
+				specOperations.forEach(function (item) {
+					tags[item.tag] = true;
+				});
+				var worked = false;
+				specOperations.forEach(function (item) {
+					worked = showKey(["operations", item.tag, item.operationId], open) || worked;
+				});
+				Object.keys(tags).forEach(function (tag) {
+					worked = showKey(["operations-tag", tag], open) || worked;
+				});
+				return worked;
+			}
+
+			function collectSpecOperations() {
+				specOperations = [];
+				var paths = documentSpec.paths || {};
+				Object.keys(paths).forEach(function (path) {
+					var item = paths[path];
+					if (!item || typeof item !== "object") {
+						return;
+					}
+					Object.keys(item).forEach(function (method) {
+						var operation = item[method];
+						if (!operation || typeof operation !== "object" || !operation.operationId) {
+							return;
+						}
+						var tags = operation.tags || [];
+						specOperations.push({
+							tag: tags.length ? String(tags[0]) : "default",
+							operationId: String(operation.operationId),
+						});
+					});
+				});
+			}
+
+			function tagHeading(tag) {
+				var headings = document.querySelectorAll("#swagger-ui .opblock-tag");
+				for (var index = 0; index < headings.length; index += 1) {
+					if (headings[index].getAttribute("data-tag") === tag) {
+						return headings[index];
+					}
+				}
+				return null;
+			}
+
+			function normalizePath(value) {
+				var text = (value || "").trim();
+				var query = text.indexOf("?");
+				if (query !== -1) {
+					text = text.slice(0, query);
+				}
+				try {
+					text = decodeURIComponent(text);
+				} catch (error) {
+					/* keep the raw text when it is not valid percent-encoding */
+				}
+				return text.replace(/\/+$/, "");
+			}
+
+			function pathsMatch(candidate, wanted) {
+				var left = normalizePath(candidate);
+				if (!wanted) {
+					return false;
+				}
+				if (left === wanted) {
+					return true;
+				}
+				if (!left.endsWith(wanted)) {
+					return false;
+				}
+				var boundary = left.charAt(left.length - wanted.length - 1);
+				return boundary === "" || boundary === "/";
+			}
+
+			// Search every rendered operation, not only one section: Swagger UI mounts
+			// operations asynchronously and may re-render them while a tag opens.
+			function findOperation(method, path) {
+				var wanted = normalizePath(path);
+				var blocks = document.querySelectorAll("#swagger-ui .opblock");
+
+				for (var index = 0; index < blocks.length; index += 1) {
+					var block = blocks[index];
+					var summary = block.querySelector(".opblock-summary");
+					if (!summary) {
+						continue;
+					}
+					var verb = summary.querySelector(".opblock-summary-method");
+					var blockMethod = verb ? verb.textContent.trim().toUpperCase() : "";
+					if (blockMethod !== method && !block.classList.contains("opblock-" + method.toLowerCase())) {
+						continue;
+					}
+					var target = summary.querySelector(".opblock-summary-path");
+					var blockPath = target ? target.getAttribute("data-path") || target.textContent : "";
+					if (pathsMatch(blockPath, wanted)) {
+						return block;
+					}
+				}
+				return null;
+			}
+			function selectedMethods() {
+				return methodFilters.size ? methodFilters : null;
+			}
+
+			function setNavGroups(collapsed) {
+				document.querySelectorAll(".nav-group").forEach(function (group) {
+					group.classList.toggle("is-collapsed", collapsed);
+					var toggle = group.querySelector("[data-group-toggle]");
+					if (toggle) {
+						toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+					}
+				});
+			}
+
+			// Sidebar controls: the navigation groups only. The top bar drives Swagger UI.
+			var navExpandButton = document.getElementById("nav-expand-all");
+			if (navExpandButton) {
+				navExpandButton.addEventListener("click", function () {
+					setNavGroups(false);
+				});
+			}
+			var navCollapseButton = document.getElementById("nav-collapse-all");
+			if (navCollapseButton) {
+				navCollapseButton.addEventListener("click", function () {
+					setNavGroups(true);
+				});
+			}
+
+			function applyMethodFilterToDocs() {
+				var root = document.getElementById("swagger-ui");
+				if (!root) {
+					return;
+				}
+				var methods = selectedMethods();
+				root.querySelectorAll(".opblock").forEach(function (block) {
+					var visible = !methods;
+					if (methods) {
+						methods.forEach(function (method) {
+							if (block.classList.contains("opblock-" + method.toLowerCase())) {
+								visible = true;
+							}
+						});
+					}
+					block.style.display = visible ? "" : "none";
+				});
+				root.querySelectorAll(".opblock-tag-section").forEach(function (section) {
+					if (!methods) {
+						section.style.display = "";
+						return;
+					}
+					var visible = false;
+					section.querySelectorAll(".opblock").forEach(function (block) {
+						if (block.style.display !== "none") {
+							visible = true;
+						}
+					});
+					section.style.display = visible ? "" : "none";
+				});
+				root.classList.toggle("is-method-filtered", Boolean(methods));
+			}
+
+			function topbarOffset() {
+				var topbar = document.querySelector(".topbar");
+				return (topbar ? topbar.offsetHeight : 0) + 16;
+			}
+
+			function targetScrollTop(block) {
+				var scroller = document.scrollingElement || document.documentElement;
+				var current = window.pageYOffset || scroller.scrollTop || 0;
+				return Math.max(block.getBoundingClientRect().top + current - topbarOffset(), 0);
+			}
+
+			function ensureBlockVisible(block) {
+				var offset = topbarOffset() - 8;
+				var rect = block.getBoundingClientRect();
+				var fullyVisible = rect.top >= offset && rect.bottom <= window.innerHeight;
+				if (fullyVisible) {
+					return;
+				}
+				// Instant scroll: a smooth one is cancelled by Swagger UI's own re-render.
+				window.scrollTo(0, targetScrollTop(block));
+			}
+
+			function scrollToBlock(block) {
+				window.scrollTo(0, targetScrollTop(block));
+				// The operation expands after the scroll; verify once the layout settles.
+				window.setTimeout(function () {
+					ensureBlockVisible(block);
+				}, 400);
+			}
+
+			function openTag(tag, attempt, done) {
+				var heading = tagHeading(tag);
+				if (heading) {
+					var section = heading.closest(".opblock-tag-section");
+					if (section && !section.classList.contains("is-open")) {
+						heading.click();
+					}
+					done();
+					return;
+				}
+				if (attempt >= 20) {
+					done();
+					return;
+				}
+				window.setTimeout(function () {
+					openTag(tag, attempt + 1, done);
+				}, 50);
+			}
+
+			// Swagger UI mounts an operation only after its tag opens, and re-renders while
+			// the animation runs: poll for the block instead of looking once.
+			function locateOperation(method, path, link, attempt) {
+				var block = findOperation(method, path);
+				if (!block) {
+					if (attempt < 40) {
+						window.setTimeout(function () {
+							locateOperation(method, path, link, attempt + 1);
+						}, 50);
+					}
+					return;
+				}
+
+				if (!block.classList.contains("is-open")) {
+					// The toggle is the inner button, not the summary wrapper.
+					var control = block.querySelector(".opblock-summary-control");
+					if (control && control.getAttribute("aria-expanded") !== "true") {
+						control.click();
+					}
+				}
+				applyMethodFilterToDocs();
+				markActive(link);
+				scrollToBlock(block);
+			}
+
+			function revealOperation(link) {
+				var tag = link.getAttribute("data-tag");
+				var operationId = link.getAttribute("data-operation-id");
+				var method = link.getAttribute("data-method");
+				var path = link.getAttribute("data-path");
+
+				applyMethodFilterToDocs();
+				if (tag && operationId && deepLinkOperation(tag, operationId)) {
+					// Swagger mounts the operation after the state change; the DOM pass makes
+					// sure the tag is really open even if the action is unavailable.
+					openTag(tag, 0, function () {});
+					locateOperation(method, path, link, 0);
+					return;
+				}
+
+				// Fallback for an instance that does not expose layoutActions.
+				openTag(tag, 0, function () {
+					locateOperation(method, path, link, 0);
+				});
+			}
+
+			document.querySelectorAll(".nav-link").forEach(function (link) {
+				link.addEventListener("click", function (event) {
+					event.preventDefault();
+					var href = link.getAttribute("href");
+					revealOperation(link);
+					// Normalise whatever Swagger UI may have pushed into a single entry.
+					if (href && window.history && window.history.replaceState) {
+						window.history.replaceState(null, "", href);
+					}
+					if (window.innerWidth <= 1024) {
+						document.body.classList.remove("nav-open");
+					}
+				});
+			});
+
+			// Belt and braces: after driving the state, make sure the DOM agrees.
+			function verifySwaggerOpen(open) {
+				window.setTimeout(function () {
+					document.querySelectorAll("#swagger-ui .opblock-tag-section").forEach(function (section) {
+						var heading = section.querySelector(".opblock-tag");
+						if (heading && section.classList.contains("is-open") !== open) {
+							heading.click();
+						}
+					});
+					document.querySelectorAll("#swagger-ui .opblock").forEach(function (block) {
+						if (block.classList.contains("is-open") === open) {
+							return;
+						}
+						var control = block.querySelector(".opblock-summary-control");
+						if (control) {
+							control.click();
+						}
+					});
+					window.setTimeout(applyMethodFilterToDocs, 160);
+				}, 220);
+			}
+
+			// Top-bar controls: the main Swagger UI only. The sidebar has its own controls.
+			function expandAll() {
+				if (openAllInSwagger(true)) {
+					verifySwaggerOpen(true);
+					return;
+				}
+				document.querySelectorAll("#swagger-ui .opblock-tag-section").forEach(function (section) {
+					var heading = section.querySelector(".opblock-tag");
+					if (heading && !section.classList.contains("is-open")) {
+						heading.click();
+					}
+				});
+				window.setTimeout(function () {
+					document.querySelectorAll("#swagger-ui .opblock").forEach(function (block) {
+						if (block.classList.contains("is-open")) {
+							return;
+						}
+						var control = block.querySelector(".opblock-summary-control");
+						if (control) {
+							control.click();
+						}
+					});
+					applyMethodFilterToDocs();
+				}, 120);
+			}
+
+			function collapseAll() {
+				if (openAllInSwagger(false)) {
+					verifySwaggerOpen(false);
+					return;
+				}
+				document.querySelectorAll("#swagger-ui .opblock").forEach(function (block) {
+					if (!block.classList.contains("is-open")) {
+						return;
+					}
+					var control = block.querySelector(".opblock-summary-control");
+					if (control) {
+						control.click();
+					}
+				});
+				window.setTimeout(function () {
+					document.querySelectorAll("#swagger-ui .opblock-tag-section").forEach(function (section) {
+						var heading = section.querySelector(".opblock-tag");
+						if (heading && section.classList.contains("is-open")) {
+							heading.click();
+						}
+					});
+					applyMethodFilterToDocs();
+				}, 160);
+			}
+
+			var expandButton = document.getElementById("expand-all");
+			if (expandButton) {
+				expandButton.addEventListener("click", expandAll);
+			}
+			var collapseButton = document.getElementById("collapse-all");
+			if (collapseButton) {
+				collapseButton.addEventListener("click", collapseAll);
+			}
+
+			function isTextField(element) {
+				if (!element) {
+					return false;
+				}
+				var tag = element.tagName;
+				return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || element.isContentEditable;
+			}
+
+			function escapeRegExp(value) {
+				return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+			}
+
+			function highlightText(element, terms) {
+				if (!element) {
+					return;
+				}
+				var original = element.getAttribute("data-text");
+				if (original === null) {
+					original = element.textContent;
+					element.setAttribute("data-text", original);
+				}
+				element.textContent = "";
+				if (!terms.length) {
+					element.textContent = original;
+					return;
+				}
+
+				var pattern = new RegExp("(" + terms.map(escapeRegExp).join("|") + ")", "gi");
+				original.split(pattern).forEach(function (part, position) {
+					if (!part) {
+						return;
+					}
+					if (position % 2 === 1) {
+						var mark = document.createElement("mark");
+						mark.textContent = part;
+						element.appendChild(mark);
+					} else {
+						element.appendChild(document.createTextNode(part));
+					}
+				});
+			}
+
+			function moveFocus(direction, current) {
+				var available = navLinks.filter(function (link) {
+					return link.parentElement && !link.parentElement.hidden;
+				});
+				if (!available.length) {
+					return;
+				}
+				var index = current ? available.indexOf(current) : -1;
+				var next = index + direction;
+				if (next < 0) {
+					if (filterInput) {
+						filterInput.focus();
+					}
+					return;
+				}
+				var link = available[Math.min(next, available.length - 1)];
+				link.focus();
+				link.scrollIntoView({ block: "nearest" });
+			}
+
+			function syncMethodButtons() {
+				methodButtons.forEach(function (button) {
+					var method = button.getAttribute("data-method");
+					var active = method === "all" ? methodFilters.size === 0 : methodFilters.has(method);
+					button.classList.toggle("is-active", active);
+					button.setAttribute("aria-pressed", active ? "true" : "false");
+				});
+			}
+
+			function applyFilters() {
+				var terms = searchQuery ? searchQuery.split(/\s+/).filter(Boolean) : [];
+				var methods = selectedMethods();
+				var visible = 0;
+
+				navLinks.forEach(function (link) {
+					var method = link.getAttribute("data-method");
+					var haystack = [
+						link.getAttribute("data-path") || "",
+						link.getAttribute("data-method") || "",
+						link.getAttribute("data-summary") || "",
+						link.getAttribute("data-tag") || "",
+					]
+						.join(" ")
+						.toLowerCase();
+					var match =
+						(!methods || methods.has(method)) &&
+						terms.every(function (term) {
+							return haystack.indexOf(term) !== -1;
+						});
+
+					if (link.parentElement) {
+						link.parentElement.hidden = !match;
+					}
+					highlightText(link.querySelector(".nav-link__path"), match ? terms : []);
+					highlightText(link.querySelector(".nav-link__summary"), match ? terms : []);
+					if (match) {
+						visible += 1;
+					}
+				});
+
+				navGroups.forEach(function (group) {
+					var count = 0;
+					group.querySelectorAll("li").forEach(function (item) {
+						if (!item.hidden) {
+							count += 1;
+						}
+					});
+					group.hidden = count === 0;
+					var badge = group.querySelector(".nav-group__title .badge");
+					if (badge) {
+						badge.textContent = count;
+					}
+					if (terms.length || methods) {
+						group.classList.remove("is-collapsed");
+						var toggle = group.querySelector("[data-group-toggle]");
+						if (toggle) {
+							toggle.setAttribute("aria-expanded", "true");
+						}
+					}
+				});
+
+				var active = Boolean(searchQuery) || Boolean(methods);
+				if (filterRow) {
+					filterRow.hidden = !active;
+					filterRow.classList.toggle("is-empty", active && visible === 0);
+				}
+				if (filterStatus && active) {
+					var parts = [];
+					if (searchQuery && filterInput) {
+						parts.push("“" + filterInput.value.trim() + "”");
+					}
+					if (methods) {
+						parts.push(Array.from(methodFilters).sort().join(", "));
+					}
+					filterStatus.textContent =
+						visible === 0
+							? "No operation matches " + parts.join(" · ")
+							: visible + " of " + navLinks.length + " operations · " + parts.join(" · ");
+				}
+
+				var signature = methods ? Array.from(methods).sort().join(",") : "";
+				if (signature !== lastMethodSignature) {
+					lastMethodSignature = signature;
+					applyMethodFilterToDocs();
+				}
+			}
+
+			function resetFilters() {
+				searchQuery = "";
+				if (filterInput) {
+					filterInput.value = "";
+				}
+				methodFilters.clear();
+				syncMethodButtons();
+				applyFilters();
+			}
+
+			function setupFilters() {
+				filterInput = document.getElementById("nav-search");
+				filterRow = document.getElementById("nav-filter");
+				filterStatus = document.getElementById("nav-filter-status");
+				methodButtons = Array.prototype.slice.call(document.querySelectorAll(".method-filter"));
+				navLinks = Array.prototype.slice.call(document.querySelectorAll(".nav-link"));
+				navGroups = Array.prototype.slice.call(document.querySelectorAll(".nav-group"));
+
+				syncMethodButtons();
+				applyFilters();
+			}
+
+			function setupFilterEvents() {
+				var clear = document.getElementById("nav-filter-clear");
+
+				if (filterInput) {
+					filterInput.addEventListener("input", function () {
+						searchQuery = filterInput.value.trim().toLowerCase();
+						applyFilters();
+					});
+					filterInput.addEventListener("keydown", function (event) {
+						if (event.key === "ArrowDown") {
+							event.preventDefault();
+							moveFocus(1, null);
+						} else if (event.key === "Enter") {
+							var first = navLinks.filter(function (link) {
+								return link.parentElement && !link.parentElement.hidden;
+							})[0];
+							if (first) {
+								event.preventDefault();
+								first.click();
+							}
+						}
+					});
+				}
+
+				methodButtons.forEach(function (button) {
+					button.addEventListener("click", function () {
+						var method = button.getAttribute("data-method");
+						if (method === "all") {
+							methodFilters.clear();
+						} else if (methodFilters.has(method)) {
+							methodFilters.delete(method);
+						} else {
+							methodFilters.add(method);
+						}
+						syncMethodButtons();
+						applyFilters();
+					});
+				});
+
+				if (clear) {
+					clear.addEventListener("click", resetFilters);
+				}
+
+				document.addEventListener("keydown", function (event) {
+					var focusedLink =
+						document.activeElement && document.activeElement.closest
+							? document.activeElement.closest(".nav-link")
+							: null;
+
+					if (event.key === "/" && document.activeElement !== filterInput && !isTextField(document.activeElement)) {
+						if (filterInput) {
+							event.preventDefault();
+							filterInput.focus();
+							filterInput.select();
+						}
+						return;
+					}
+
+					if (
+						event.key === "Escape" &&
+						(searchQuery || methodFilters.size) &&
+						(!isTextField(document.activeElement) || document.activeElement === filterInput)
+					) {
+						resetFilters();
+						if (filterInput) {
+							filterInput.blur();
+						}
+						return;
+					}
+
+					if ((event.key === "ArrowDown" || event.key === "ArrowUp") && focusedLink) {
+						event.preventDefault();
+						moveFocus(event.key === "ArrowDown" ? 1 : -1, focusedLink);
+						return;
+					}
+
+					if (event.key === "Enter" && focusedLink) {
+						event.preventDefault();
+						focusedLink.click();
+					}
+				});
+			}
+
+			function setupDownload() {
+				var button = document.getElementById("download-spec");
+				if (!button || !hasDocument) {
+					return;
+				}
+				button.addEventListener("click", function () {
+					var blob = new Blob([JSON.stringify(documentSpec, null, 2)], {
+						type: "application/json",
+					});
+					var url = URL.createObjectURL(blob);
+					var link = document.createElement("a");
+					link.href = url;
+					link.download = APP_NAME + "-openapi.json";
+					document.body.appendChild(link);
+					link.click();
+					document.body.removeChild(link);
+					window.setTimeout(function () {
+						URL.revokeObjectURL(url);
+					}, 1000);
+				});
+			}
+
+			function setupScrollSpy() {
+				if (!("IntersectionObserver" in window)) {
+					return;
+				}
+				var links = {};
+				document.querySelectorAll(".nav-link").forEach(function (link) {
+					links[link.getAttribute("data-method") + " " + link.getAttribute("data-path")] = link;
+				});
+
+				var observer = new IntersectionObserver(
+					function (entries) {
+						entries.forEach(function (entry) {
+							if (!entry.isIntersecting) {
+								return;
+							}
+							var summary = entry.target.querySelector(".opblock-summary");
+							if (!summary) {
+								return;
+							}
+							var verb = summary.querySelector(".opblock-summary-method");
+							var target = summary.querySelector(".opblock-summary-path");
+							if (!verb || !target) {
+								return;
+							}
+							var key = verb.textContent.trim().toUpperCase() + " " + target.getAttribute("data-path");
+							if (links[key]) {
+								markActive(links[key]);
+							}
+						});
+					},
+					{ rootMargin: "-72px 0px -65% 0px", threshold: 0 }
+				);
+
+				document.querySelectorAll("#swagger-ui .opblock").forEach(function (block) {
+					observer.observe(block);
+				});
+			}
+
+			function watchSwaggerDom() {
+				var root = document.getElementById("swagger-ui");
+				if (!root || swaggerObserver || !("MutationObserver" in window)) {
+					return;
+				}
+				var pending = null;
+				swaggerObserver = new MutationObserver(function () {
+					if (pending) {
+						return;
+					}
+					pending = window.setTimeout(function () {
+						pending = null;
+						applyMethodFilterToDocs();
+					}, 120);
+				});
+				swaggerObserver.observe(root, { childList: true, subtree: true });
+
+				root.querySelectorAll(".opblock-tag").forEach(function (heading) {
+					heading.addEventListener("click", function () {
+						window.setTimeout(applyMethodFilterToDocs, 80);
+					});
+				});
+			}
+
+			function startSwagger() {
+				if (!hasDocument || !window.SwaggerUIBundle) {
+					return;
+				}
+				// No base URL is shown: Swagger UI calls back into the page it was served from.
+				delete documentSpec.servers;
+				collectSpecOperations();
+
+				swaggerUi = window.SwaggerUIBundle({
+					spec: documentSpec,
+					dom_id: "#swagger-ui",
+					deepLinking: true,
+					docExpansion: "none",
+					defaultModelsExpandDepth: 1,
+					defaultModelExpandDepth: 2,
+					displayOperationId: true,
+					displayRequestDuration: true,
+					persistAuthorization: true,
+					tryItOutEnabled: false,
+					withCredentials: true,
+					presets: [window.SwaggerUIBundle.presets.apis],
+					layout: "BaseLayout",
+					requestInterceptor: function (request) {
+						request.headers = request.headers || {};
+						if (CSRF_TOKEN && request.method && request.method.toUpperCase() !== "GET") {
+							request.headers["X-Frappe-CSRF-Token"] = CSRF_TOKEN;
+						}
+						return request;
+					},
+					onComplete: function () {
+						window.setTimeout(function () {
+							setupScrollSpy();
+							applyMethodFilterToDocs();
+							watchSwaggerDom();
+						}, 300);
+					},
+				});
+			}
+
+			setupFilters();
+			setupFilterEvents();
+			setupDownload();
+
+			if (document.readyState === "loading") {
+				window.addEventListener("DOMContentLoaded", startSwagger);
+			} else {
+				startSwagger();
+			}
+		})();
+	</script>
 </body>
 </html>

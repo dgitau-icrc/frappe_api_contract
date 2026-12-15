@@ -9,7 +9,14 @@ import frappe
 import frappe.utils
 
 from frappe_api_contract.exceptions import ContractError
-from frappe_api_contract.utils.specs import read_spec, scan_specs, site_folder
+from frappe_api_contract.utils.specs import (
+	controller_methods,
+	method_counts,
+	operation_groups,
+	operations,
+	read_spec,
+	scan_specs,
+)
 
 no_cache = 1
 sitemap = 0
@@ -34,17 +41,32 @@ def get_context(context):
 		except ContractError as exc:
 			problems.append(str(exc))
 
+	found = operations(document) if document else []
+
 	context.no_cache = 1
 	context.sitemap = 0
 	context.title = "API contracts"
-	context.site = frappe.local.site
-	context.folder = _display(site_folder())
 	context.specs = specs
 	context.selected = selected
 	context.problems = problems
 	context.document_json = json.dumps(document or {}).replace("<", "\\u003c")
 	context.swagger_assets = swagger_assets()
+	context.operation_groups = operation_groups(document) if document else []
+	context.operation_count = len(found)
+	context.method_counts = method_counts(document) if document else {}
+	context.controller_method_count = len(controller_methods(document)) if document else 0
+	context.csrf_token = csrf_token()
 	return context
+
+
+def csrf_token() -> str:
+	"""The session token Swagger UI has to send back for Try it out to work."""
+	try:
+		from frappe import sessions
+
+		return sessions.get_csrf_token()
+	except Exception:
+		return ""
 
 
 def swagger_assets() -> dict:
@@ -65,11 +87,3 @@ def swagger_assets() -> dict:
 def bundle_dir() -> Path:
 	"""The bundled Swagger UI files, produced by `yarn build:swagger`."""
 	return Path(__file__).resolve().parents[1] / "public" / "dist" / "swagger-ui"
-
-
-def _display(path: Path) -> str:
-	"""The path relative to the bench, which keeps the message short."""
-	try:
-		return path.relative_to(Path(frappe.utils.get_bench_path()).resolve()).as_posix()
-	except ValueError:
-		return str(path)

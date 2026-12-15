@@ -3,10 +3,10 @@ from __future__ import annotations
 import inspect
 import json
 import unittest
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from frappe_api_contract.exceptions import ContractError
-from frappe_api_contract.generator.discovery import ApiEndpoint, Parameter
+from frappe_api_contract.generator.discovery import ApiEndpoint, ControllerMethod, Parameter
 from frappe_api_contract.generator.openapi import build_document
 from frappe_api_contract.generator.validation import validate_document
 from frappe_api_contract.tests.support import install_frappe_stub
@@ -14,6 +14,7 @@ from frappe_api_contract.tests.support import install_frappe_stub
 install_frappe_stub()
 
 ENDPOINT_PATH = "/api/method/demo_app.api.sample.list_items"
+CONTROLLER_PATH = "/api/method/run_doc_method"
 
 
 class Item(TypedDict):
@@ -231,6 +232,131 @@ class ValidationTest(unittest.TestCase):
 
 		with self.assertRaises(ContractError):
 			validate_document(doc)
+
+
+class ControllerMethodTest(unittest.TestCase):
+	def method(
+		self,
+		doctype: str = "Task",
+		method: str = "complete",
+		parameters: tuple[Parameter, ...] = (),
+		allow_guest: bool = False,
+	) -> ControllerMethod:
+		return ControllerMethod(
+			doctype=doctype,
+			module=f"demo_app.module.doctype.{doctype.lower()}.{doctype.lower()}",
+			method=method,
+			http_methods=("POST",),
+			allow_guest=allow_guest,
+			summary=f"{method} summary",
+			description="",
+			parameters=parameters,
+			return_annotation=inspect.Parameter.empty,
+		)
+
+	def build(self, controller_methods: list[ControllerMethod]):
+		return build_document(
+			app="demo_app",
+			version="1.2.3",
+			description="Demo API",
+			endpoints=[endpoint()],
+			controller_methods=controller_methods,
+		)
+
+	def test_controller_methods_share_one_run_doc_method_operation(self) -> None:
+		result = self.build(
+			[
+				self.method(parameters=(Parameter(name="status", annotation=str, required=True),)),
+				self.method(doctype="Note", method="pin", allow_guest=True),
+			]
+		)
+		operation = result.document["paths"][CONTROLLER_PATH]["post"]
+		properties = operation["requestBody"]["content"]["application/json"]["schema"]["properties"]
+
+		self.assertEqual(operation["operationId"], "run_doc_method_post")
+		self.assertEqual(properties["method"]["enum"], ["complete", "pin"])
+		self.assertEqual(properties["dt"]["enum"], ["Note", "Task"])
+		self.assertEqual(properties["args"]["properties"]["complete"]["required"], ["status"])
+		self.assertEqual(
+			operation["x-frappe-doctype-methods"][1]["arguments"]["properties"]["status"],
+			{"type": "string"},
+		)
+		self.assertIn("| Task | `complete` | `status` (str) required | session |", operation["description"])
+		self.assertIn("| Note | `pin` | — | guest or session |", operation["description"])
+		self.assertEqual(operation["x-frappe-method"], "frappe.handler.run_doc_method")
+		validate_document(result.document)
+
+	def test_controller_methods_are_not_part_of_the_module_documents(self) -> None:
+		result = self.build([self.method()])
+		module = next(item for item in result.modules if item.module == "demo_app.api.sample")
+
+		self.assertNotIn(CONTROLLER_PATH, module.document["paths"])
+		self.assertEqual(list(module.document["paths"]), [ENDPOINT_PATH])
+
+	def test_documents_without_controller_methods_have_no_run_doc_method_path(self) -> None:
+		result = self.build([])
+
+		self.assertNotIn(CONTROLLER_PATH, result.document["paths"])
+
+	def test_controller_methods_are_deterministic(self) -> None:
+		methods = [self.method(doctype="Note", method="pin"), self.method()]
+		first = json.dumps(self.build(methods).document, indent=2, sort_keys=True)
+		second = json.dumps(self.build(list(reversed(methods))).document, indent=2, sort_keys=True)
+
+		self.assertEqual(first, second)
+
+
+class ExampleTest(unittest.TestCase):
+	def test_request_body_and_response_carry_examples(self) -> None:
+		parameters = (
+			Parameter(name="limit", annotation=int, required=False, default=10),
+			Parameter(name="status", annotation=Literal["open", "closed"], required=True),
+		)
+		doc = document([endpoint(methods=("POST",), parameters=parameters, return_annotation=list[Item])])
+
+		body = operation(doc, "post")["requestBody"]["content"]["application/json"]
+		self.assertEqual(body["example"], {"limit": 10, "status": "open"})
+		response = operation(doc, "post")["responses"]["200"]["content"]["application/json"]
+		self.assertEqual(response["example"], {"message": [{"name": "string"}]})
+
+	def test_no_example_without_an_annotation(self) -> None:
+		parameters = (Parameter(name="payload", annotation=inspect.Parameter.empty, required=True),)
+		doc = document([endpoint(methods=("POST",), parameters=parameters)])
+
+		self.assertNotIn("example", operation(doc, "post")["requestBody"]["content"]["application/json"])
+
+	def test_no_example_without_a_return_annotation(self) -> None:
+		doc = document([endpoint()])
+
+		self.assertNotIn("example", operation(doc)["responses"]["200"]["content"]["application/json"])
+
+	def test_controller_request_has_a_ready_to_send_example(self) -> None:
+		method = ControllerMethod(
+			doctype="Task",
+			module="demo_app.module.doctype.task.task",
+			method="complete",
+			http_methods=("POST",),
+			allow_guest=False,
+			summary="Complete the task.",
+			description="",
+			parameters=(Parameter(name="status", annotation=str, required=True),),
+			return_annotation=inspect.Parameter.empty,
+		)
+		result = build_document(
+			app="demo_app",
+			version="1.2.3",
+			description="Demo API",
+			endpoints=[endpoint()],
+			controller_methods=[method],
+		)
+		media = result.document["paths"][CONTROLLER_PATH]["post"]["requestBody"]["content"][
+			"application/json"
+		]
+
+		self.assertEqual(
+			media["example"],
+			{"method": "complete", "dt": "Task", "dn": "name", "args": {"status": "string"}},
+		)
 
 
 if __name__ == "__main__":

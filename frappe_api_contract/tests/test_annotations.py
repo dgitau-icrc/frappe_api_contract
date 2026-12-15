@@ -47,9 +47,18 @@ class Unsupported:
 		self.value = 1
 
 
+class Node(TypedDict):
+	name: str
+	children: list["Node"]
+
+
 def build(annotation) -> dict:
 	builder = SchemaBuilder()
 	return builder.build(annotation)
+
+
+def example(annotation):
+	return SchemaBuilder().example(annotation)
 
 
 class PrimitiveTest(unittest.TestCase):
@@ -156,6 +165,40 @@ class ModelTest(unittest.TestCase):
 		builder.build(first)
 		builder.build(second)
 		self.assertEqual(sorted(builder.schemas), ["Item", "second_Item"])
+
+
+class ExampleTest(unittest.TestCase):
+	def test_primitives(self) -> None:
+		self.assertEqual(example(str), "string")
+		self.assertEqual(example(int), 0)
+		self.assertEqual(example(float), 0.0)
+		self.assertIs(example(bool), True)
+
+	def test_containers(self) -> None:
+		self.assertEqual(example(list[int]), [0])
+		self.assertEqual(example(set[str]), ["string"])
+		self.assertEqual(example(dict[str, int]), {"key": 0})
+		self.assertEqual(example(tuple[int, str]), [0, "string"])
+		self.assertEqual(example(tuple[int, ...]), [0])
+
+	def test_optional_union_and_literal(self) -> None:
+		self.assertEqual(example(Optional[int]), 0)  # noqa: UP045 - legacy typing constructs stay supported
+		self.assertEqual(example(Union[int, str]), 0)  # noqa: UP007 - legacy typing constructs stay supported
+		self.assertEqual(example(Literal["open", "closed"]), "open")
+		self.assertEqual(example(Annotated[int, "count"]), 0)
+
+	def test_enum_and_objects(self) -> None:
+		self.assertEqual(example(Colour), "red")
+		self.assertEqual(example(Item), {"name": "string", "quantity": 0})
+		self.assertEqual(example(Address), {"street": "string", "postcode": "0000"})
+
+	def test_recursive_types_do_not_loop(self) -> None:
+		self.assertEqual(example(Node), {"name": "string", "children": []})
+
+	def test_unknown_annotations_have_no_example(self) -> None:
+		self.assertIsNone(example(Any))
+		self.assertIsNone(example(Unsupported))
+		self.assertIsNone(example(None))
 
 
 if __name__ == "__main__":

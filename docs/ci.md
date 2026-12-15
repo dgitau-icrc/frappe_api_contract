@@ -9,13 +9,18 @@ Two levels, deliberately separate:
 - **Integration validation** runs the same checks in an isolated, disposable bench built
   from the project's own container setup. It needs no production data or credentials.
 
-Both use the commands documented in the [README](../README.md):
+Both use the commands documented in [commands.md](commands.md):
 
 | Step               | Command                                   |
 | ------------------ | ----------------------------------------- |
 | artifacts current? | `generate-api-contract ... --check`       |
 | breaking change?   | `compare-api-contract --fail-on ERR`      |
 | frontend compiles? | the frontend project's own `tsc --noEmit` |
+
+Both commands accept but do not require `--site`: `--check` compares the committed
+declarations and `compare-api-contract` reads code and git history, so a job that only
+validates never has to create a site. Create one when the job also needs to install the app
+and run migrations.
 
 Install `oasdiff` once per job:
 

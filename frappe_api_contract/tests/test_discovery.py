@@ -4,7 +4,7 @@ import sys
 import unittest
 
 from frappe_api_contract.exceptions import ContractError
-from frappe_api_contract.generator.discovery import discover_endpoints
+from frappe_api_contract.generator.discovery import discover, discover_endpoints
 from frappe_api_contract.tests.support import ApiPackage, install_frappe_stub, reset_frappe_stub
 from frappe_api_contract.utils.console import Console
 
@@ -44,6 +44,69 @@ def item_count() -> int:
 	"""Count items."""
 	return 0
 '''
+
+CONTROLLER = '''
+import frappe
+
+
+class Task:
+	@frappe.whitelist()
+	def complete(self, status: str = "done") -> str:
+		"""Complete the task."""
+		return status
+
+	@frappe.whitelist(allow_guest=True, methods=["POST"])
+	def snooze(self, minutes: int) -> str:
+		"""Snooze the task."""
+		return str(minutes)
+
+	def hidden(self) -> None:
+		"""Not a whitelisted method."""
+'''
+
+APPLICATION_FILES = {
+	"module/__init__.py": "",
+	"module/tools.py": '''
+import frappe
+
+
+@frappe.whitelist()
+def ping() -> str:
+	"""Ping from a module."""
+	return "pong"
+''',
+	"module/doctype/__init__.py": "",
+	"module/doctype/task/__init__.py": "",
+	"module/doctype/task/task.json": '{"name": "Task"}',
+	"module/doctype/task/task.py": CONTROLLER,
+	"module/helpers.py": """
+import frappe
+
+
+class Helpers:
+	@frappe.whitelist()
+	def unreachable(self) -> None:
+		...
+""",
+	"patches/__init__.py": "",
+	"patches/v1.py": """
+import frappe
+
+
+@frappe.whitelist()
+def patched() -> None:
+	...
+""",
+	"tests/__init__.py": "",
+	"tests/test_api.py": """
+import frappe
+
+
+@frappe.whitelist()
+def tested() -> None:
+	...
+""",
+}
 
 
 class DiscoveryTest(unittest.TestCase):
@@ -179,6 +242,50 @@ def handler(**kwargs: str) -> None:
 			endpoints = self.discover(package)
 
 		self.assertEqual(endpoints[0].parameters, ())
+
+
+class ApplicationDiscoveryTest(unittest.TestCase):
+	def setUp(self) -> None:
+		reset_frappe_stub()
+		self.console = Console()
+
+	def test_app_scope_documents_module_functions_and_doctype_methods(self) -> None:
+		with ApiPackage({"sample.py": SAMPLE}, extra=APPLICATION_FILES) as package:
+			result = discover(package.package, package.app, self.console, include_controller_methods=True)
+
+		self.assertEqual(
+			[endpoint.function for endpoint in result.endpoints],
+			["create_item", "item_count", "list_items", "ping"],
+		)
+		self.assertEqual(
+			[(method.doctype, method.method) for method in result.controller_methods],
+			[("Task", "complete"), ("Task", "snooze")],
+		)
+
+		methods = {method.method: method for method in result.controller_methods}
+		self.assertEqual(methods["complete"].http_methods, ("GET", "POST", "PUT", "DELETE"))
+		self.assertFalse(methods["complete"].allow_guest)
+		self.assertEqual([parameter.name for parameter in methods["complete"].parameters], ["status"])
+		self.assertEqual(methods["snooze"].http_methods, ("POST",))
+		self.assertTrue(methods["snooze"].allow_guest)
+		self.assertEqual(methods["snooze"].summary, "Snooze the task.")
+
+	def test_controller_methods_are_only_collected_on_request(self) -> None:
+		with ApiPackage({}, extra=APPLICATION_FILES) as package:
+			result = discover(package.package, package.app, self.console)
+
+		self.assertEqual(result.controller_methods, ())
+		self.assertEqual([endpoint.function for endpoint in result.endpoints], ["ping"])
+
+	def test_app_scope_skips_tests_and_patches(self) -> None:
+		with ApiPackage({}, extra=APPLICATION_FILES) as package:
+			result = discover(package.package, package.app, self.console, include_controller_methods=True)
+
+		functions = {endpoint.function for endpoint in result.endpoints}
+		self.assertEqual(functions, {"ping"})
+		self.assertNotIn("patched", functions)
+		self.assertNotIn("tested", functions)
+		self.assertNotIn("unreachable", {method.method for method in result.controller_methods})
 
 
 if __name__ == "__main__":
