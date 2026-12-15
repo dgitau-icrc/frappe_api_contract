@@ -14,8 +14,9 @@ writes only to temporary directories, and fails (exit `1`) on a breaking change 
 declarations. `generate-api-contract --check` is the declarations-only equivalent. Neither
 command needs the app installed on a site.
 
-`oasdiff` is an external dependency, installed by the job: installing this app does not
-install it. Install it once per job and verify it:
+`oasdiff` needs no step: when the command cannot find it, it installs the release pinned in the
+app's `pyproject.toml` into `<bench>/.tools` and verifies the download against the pinned
+checksums. A job that must not reach GitHub installs the binary itself and points at it:
 
 ```yaml
 - name: Install oasdiff
@@ -25,13 +26,16 @@ install it. Install it once per job and verify it:
     oasdiff --version
 
 - name: No breaking change, declarations current
+  env:
+    OASDIFF_BIN: /usr/local/bin/oasdiff
+    OASDIFF_AUTO_INSTALL: "0"
   run: bench compare-api-contract --app ucm --api-folder ucm/api --revision origin/${{ github.base_ref }}
 ```
 
 Outside `PATH`, pass `--oasdiff /path/to/oasdiff` or set `OASDIFF_BIN`; the command also
 checks `$GOBIN`, `<bench>/.tools`, `~/go/bin` and `~/.local/bin`. It runs `oasdiff --version`
-before comparing, so a missing or broken binary fails the step with install guidance instead
-of a diff.
+before comparing, so a broken binary fails the step with install guidance instead of a diff.
+Set `OASDIFF_AUTO_INSTALL=0` when the job must not download anything.
 
 The baseline defaults to the branch the checkout tracks, which on a pull request is the pull
 request's own head, so name the target branch explicitly (`--revision origin/<base>`).
@@ -112,16 +116,11 @@ jobs:
         working-directory: ~/frappe-bench/apps/frappe_api_contract
         run: yarn install --frozen-lockfile
 
-      - name: Install oasdiff
-        run: |
-          curl -sSfL https://raw.githubusercontent.com/oasdiff/oasdiff/main/install.sh \
-            | sh -s -- -b /usr/local/bin v1.45.0
-          oasdiff --version
-
       - name: Install frontend dependencies
         working-directory: ../ucm_frontend
         run: pnpm install --frozen-lockfile
 
+      # oasdiff needs no step: it is installed into <bench>/.tools on first use
       - name: No breaking change, declarations current
         working-directory: ~/frappe-bench
         run: |
@@ -148,8 +147,9 @@ Notes:
   artifact produced earlier in the job.
 - `frappe_api_contract` is not installed on the site: the commands read the app from the bench
   and need neither the site nor its database. Install it on a site only to serve `/swagger`.
-- `oasdiff` is installed by its own step and verified with `oasdiff --version`, as any other
-  external CLI; the app never installs it.
+- `oasdiff` is installed into `<bench>/.tools` and checksum-verified on the first
+  `compare-api-contract`; a job without network access installs it itself and sets
+  `OASDIFF_BIN`, with `OASDIFF_AUTO_INSTALL=0` to be explicit.
 - CI never regenerates and commits: when the contract changes, a developer regenerates,
   commits the declarations and says so in the pull request.
 

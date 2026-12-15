@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.tests.support import (
 	ApiPackage,
 	git,
@@ -338,19 +339,61 @@ class CommandTest(unittest.TestCase):
 		self.assertIsInstance(result.exception, (CommandError, SystemExit))
 
 	@unittest.skipUnless(GIT, "git is not installed")
-	def test_compare_reports_a_missing_oasdiff_with_install_guidance(self) -> None:
+	def test_compare_installs_a_missing_oasdiff_and_continues(self) -> None:
+		self.commit()
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+		real_which = shutil.which
+
+		def which(name, *arguments, **keywords):
+			"""Hide oasdiff from PATH; git and everything else still resolve."""
+			return None if name == oasdiff_module.BINARY_NAME else real_which(name, *arguments, **keywords)
+
+		with (
+			mock.patch.dict(os.environ, {"OASDIFF_BIN": ""}),
+			mock.patch.object(oasdiff_module.shutil, "which", side_effect=which),
+			mock.patch.object(oasdiff_module, "common_locations", return_value=[]),
+			mock.patch.object(oasdiff_module, "install", return_value=binary) as install,
+		):
+			result = self.invoke_compare(app=self.package.app, api_folder=self.package.api_folder)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+		install.assert_called_once()
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_reports_a_failed_automatic_install(self) -> None:
 		self.commit()
 
 		with (
 			mock.patch.dict(os.environ, {"PATH": str(Path(self._temporary.name) / "empty")}),
+			mock.patch.object(oasdiff_module, "common_locations", return_value=[]),
+			mock.patch.object(
+				oasdiff_module, "install", side_effect=ContractError("Cannot download: no network")
+			),
+		):
+			result = self.invoke_compare(app=self.package.app, api_folder=self.package.api_folder)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("no network", result.output)
+		self.assertIn("go install", result.output)
+		self.assertIn(oasdiff_module.RELEASES_URL, result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_reports_when_the_automatic_install_is_disabled(self) -> None:
+		self.commit()
+
+		with (
+			mock.patch.dict(
+				os.environ,
+				{"PATH": str(Path(self._temporary.name) / "empty"), oasdiff_module.AUTO_INSTALL_ENV_VAR: "0"},
+			),
 			mock.patch.object(oasdiff_module, "common_locations", return_value=[]),
 		):
 			result = self.invoke_compare(app=self.package.app, api_folder=self.package.api_folder)
 
 		self.assertEqual(result.exit_code, 2, result.output)
 		self.assertIn("oasdiff was not found", result.output)
-		self.assertIn("go install", result.output)
-		self.assertIn(oasdiff_module.RELEASES_URL, result.output)
+		self.assertIn(oasdiff_module.AUTO_INSTALL_ENV_VAR, result.output)
 
 	@unittest.skipUnless(GIT, "git is not installed")
 	def test_compare_reports_an_unusable_oasdiff(self) -> None:

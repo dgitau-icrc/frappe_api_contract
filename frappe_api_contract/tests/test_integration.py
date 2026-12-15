@@ -184,7 +184,9 @@ class EndToEndTest(unittest.TestCase):
 
 	def test_missing_oasdiff_is_reported(self) -> None:
 		with (
-			mock.patch.dict(os.environ, {"PATH": str(self.root / "empty")}),
+			mock.patch.dict(
+				os.environ, {"PATH": str(self.root / "empty"), oasdiff.AUTO_INSTALL_ENV_VAR: "0"}
+			),
 			mock.patch.object(oasdiff, "common_locations", return_value=[]),
 		):
 			with self.assertRaises(ContractError) as raised:

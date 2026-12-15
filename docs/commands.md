@@ -132,36 +132,33 @@ Breaking API changes detected against 'upstream/develop' (oasdiff --fail-on ERR)
 Nothing is written into the repository or the working tree. The baseline is always a git
 revision, never an artifact produced earlier in the same run.
 
-### Installing oasdiff
+### Getting oasdiff
 
-`oasdiff` is a required external CLI, and installing this app does not install it. Install it
-once per machine or per CI job, then verify it:
-
-```bash
-# Go, or unpack a release from https://github.com/oasdiff/oasdiff/releases
-go install github.com/oasdiff/oasdiff@latest
-oasdiff --version
-```
-
-In a dev container, `<bench>/.tools` is the convenient target: the bench is mounted, so one
-binary serves the host and every container without a `PATH` change.
+`oasdiff` is an external CLI, not a Python package, so bench cannot install it with the app's
+Python requirements. Nothing to do: the first `compare-api-contract` that cannot find it
+downloads the release pinned in `pyproject.toml` (`oasdiff-version` plus `oasdiff-checksums`),
+verifies the sha256 and installs it into `<bench>/.tools`, then runs `oasdiff --version` to
+prove the binary works before comparing. The bench folder is mounted by the dev container, so
+the host and every container share the same binary.
 
 ```bash
-mkdir -p ~/frappe-bench/.tools
-curl -sSfL https://github.com/oasdiff/oasdiff/releases/download/v1.45.0/oasdiff_1.45.0_linux_amd64.tar.gz \
-  | tar -xz -C /tmp oasdiff
-install -m 0755 /tmp/oasdiff ~/frappe-bench/.tools/
+# reuse a binary that is already installed
+bench compare-api-contract --app ucm --api-folder ucm/api --oasdiff /opt/tools/oasdiff
+
+# air-gapped bench: install it yourself and forbid the download
+OASDIFF_AUTO_INSTALL=0 bench compare-api-contract --app ucm --api-folder ucm/api
 ```
 
-`compare-api-contract` looks for it in this order: `--oasdiff PATH`, `$OASDIFF_BIN`, `PATH`,
-then `$GOBIN`, `<bench>/.tools`, `<bench>/env/bin`, `~/go/bin`, `~/.local/bin`,
-`/usr/local/bin` and `/usr/bin`. It runs `oasdiff --version` before comparing and fails with
-the install guidance above when the binary is missing or does not run. Nothing checks the
-dependency on install, migrate or a request. `pyproject.toml` records it as an external
-dependency under `[tool.frappe-api-contract]`; it is not, and cannot be, a
-`[project.dependencies]` entry.
+The lookup order is `--oasdiff PATH`, `$OASDIFF_BIN`, `PATH`, then `$GOBIN`,
+`<bench>/.tools`, `<bench>/env/bin`, `~/go/bin`, `~/.local/bin`, `/usr/local/bin` and
+`/usr/bin`; only when all of them miss does it download. When the download is impossible (no
+network, unsupported platform, read-only bench) the command stops with the manual
+alternatives: `go install github.com/oasdiff/oasdiff@latest`, a release from
+[oasdiff releases](https://github.com/oasdiff/oasdiff/releases) unpacked onto `PATH` or into
+`<bench>/.tools`, the container image, or `--oasdiff` / `$OASDIFF_BIN`. Nothing checks the
+dependency on install, migrate or a request.
 
-CI installs it explicitly:
+CI can let the command install it (the default) or install it explicitly and point at it:
 
 ```yaml
 - name: Install oasdiff
