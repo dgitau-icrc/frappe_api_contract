@@ -18,7 +18,8 @@ from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.generator.pipeline import build_specification, check_declarations
 from frappe_api_contract.generator.revisions import build_revision_specification
 from frappe_api_contract.utils.console import Console
-from frappe_api_contract.utils.oasdiff import find_binary, run_breaking_change_check
+from frappe_api_contract.utils.git import default_revision, repository_root
+from frappe_api_contract.utils.oasdiff import run_breaking_change_check, verify
 from frappe_api_contract.utils.paths import (
 	resolve_api_folder,
 	resolve_app,
@@ -38,9 +39,13 @@ CURRENT_FILENAME = "current.json"
 )
 @click.option(
 	"--revision",
-	default="HEAD",
-	show_default=True,
-	help="Git revision (commit, branch or tag) whose API contract is the baseline.",
+	default=None,
+	help=(
+		"Git revision (commit, branch or tag) whose API contract is the baseline. "
+		"Defaults to the branch the checkout tracks, on whichever remote it tracks "
+		"(for example upstream/develop), then to the current branch of the first remote, "
+		"then to HEAD."
+	),
 )
 @click.option(
 	"--fail-on",
@@ -61,7 +66,12 @@ CURRENT_FILENAME = "current.json"
 	help="Folder, relative to the frontend folder, that holds the declarations. Defaults to src/types/api.",
 )
 @click.option(
-	"--oasdiff", "oasdiff_binary", help="Path to the oasdiff binary. Defaults to $OASDIFF_BIN or PATH."
+	"--oasdiff",
+	"oasdiff_binary",
+	help=(
+		"Path to the oasdiff binary. Defaults to $OASDIFF_BIN or PATH; the binary is "
+		"verified with --version before comparing."
+	),
 )
 @click.option("--verbose", is_flag=True, help="Print discovery and generation diagnostics.")
 @pass_context
@@ -69,7 +79,7 @@ def compare_api_contract(
 	context: CliCtxObj,
 	app: str | None = None,
 	api_folder: str | None = None,
-	revision: str = "HEAD",
+	revision: str | None = None,
 	fail_on: str = "ERR",
 	frontend_folder: str | None = None,
 	frontend_output: str | None = None,
@@ -94,8 +104,8 @@ def compare_api_contract(
 		initialized = True
 
 	try:
-		executable = find_binary(oasdiff_binary)
-		console.detail(f"Comparing with {executable}")
+		tool = verify(oasdiff_binary)
+		console.detail(f"Comparing with {tool.path} ({tool.version})")
 		if site:
 			connect_site(console)
 		app_paths = resolve_app(require_option(app, "Backend Frappe application (--app)", "--app"))
@@ -106,21 +116,26 @@ def compare_api_contract(
 			app_paths,
 		)
 
-		baseline = build_revision_specification(app_paths, folder, revision, console)
+		baseline_revision = revision or default_revision(repository_root(app_paths.root))
+		console.detail(f"Baseline revision: {baseline_revision}")
+
+		baseline = build_revision_specification(app_paths, folder, baseline_revision, console)
 		current = build_specification(app_paths.name, folder, console, typescript_folder=folder)
 		with tempfile.TemporaryDirectory(prefix="frappe-api-contract-") as directory:
 			baseline_file = Path(directory) / BASELINE_FILENAME
 			current_file = Path(directory) / CURRENT_FILENAME
 			baseline_file.write_text(baseline.text, encoding="utf-8")
 			current_file.write_text(current.text, encoding="utf-8")
-			breaking, report = run_breaking_change_check(baseline_file, current_file, fail_on, oasdiff_binary)
+			breaking, report = run_breaking_change_check(baseline_file, current_file, fail_on, str(tool.path))
 
 		if report:
 			console.info(report)
 		if breaking:
-			console.info(f"Breaking API changes detected against '{revision}' (oasdiff --fail-on {fail_on}).")
+			console.info(
+				f"Breaking API changes detected against '{baseline_revision}' (oasdiff --fail-on {fail_on})."
+			)
 		else:
-			console.info(f"No breaking API changes against '{revision}'.")
+			console.info(f"No breaking API changes against '{baseline_revision}'.")
 
 		outdated = False
 		if frontend_folder:

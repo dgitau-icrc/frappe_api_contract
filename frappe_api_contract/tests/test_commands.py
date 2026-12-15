@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from frappe_api_contract.tests.support import (
 	install_frappe_stub,
 	reset_frappe_stub,
 )
+from frappe_api_contract.utils import oasdiff as oasdiff_module
 
 install_frappe_stub()
 
@@ -285,6 +287,88 @@ class CommandTest(unittest.TestCase):
 
 		self.assertEqual(result.exit_code, 0, result.output)
 		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_defaults_to_the_tracked_remote_branch(self) -> None:
+		self.commit()
+		git(self.package.root, "branch", "--move", "develop")
+		git(self.package.root, "remote", "add", "upstream", str(self.package.root))
+		git(self.package.root, "update-ref", "refs/remotes/upstream/develop", "HEAD")
+		git(self.package.root, "branch", "--set-upstream-to=upstream/develop", "develop")
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+			verbose=True,
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("Baseline revision: upstream/develop", result.output)
+		self.assertIn("No breaking API changes against 'upstream/develop'", result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_keeps_an_explicit_revision_over_the_tracked_branch(self) -> None:
+		self.commit()
+		git(self.package.root, "branch", "--move", "develop")
+		git(self.package.root, "remote", "add", "upstream", str(self.package.root))
+		git(self.package.root, "update-ref", "refs/remotes/upstream/develop", "HEAD")
+		git(self.package.root, "branch", "--set-upstream-to=upstream/develop", "develop")
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			revision="HEAD",
+			oasdiff=binary,
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_unknown_app_is_a_command_error(self) -> None:
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(app="missing_app", api_folder=self.package.api_folder, oasdiff=binary)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("Unknown application", result.output)
+		self.assertIsInstance(result.exception, (CommandError, SystemExit))
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_reports_a_missing_oasdiff_with_install_guidance(self) -> None:
+		self.commit()
+
+		with (
+			mock.patch.dict(os.environ, {"PATH": str(Path(self._temporary.name) / "empty")}),
+			mock.patch.object(oasdiff_module, "common_locations", return_value=[]),
+		):
+			result = self.invoke_compare(app=self.package.app, api_folder=self.package.api_folder)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("oasdiff was not found", result.output)
+		self.assertIn("go install", result.output)
+		self.assertIn(oasdiff_module.RELEASES_URL, result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_compare_reports_an_unusable_oasdiff(self) -> None:
+		self.commit()
+		binary = Path(self._temporary.name) / "bin" / "oasdiff"
+		binary.parent.mkdir(parents=True)
+		binary.write_text("#!/bin/sh\nexit 4\n", encoding="utf-8")
+		binary.chmod(0o755)
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+		)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("is not usable", result.output)
+		self.assertIn("exited with 4", result.output)
 
 	@unittest.skipUnless(GIT, "git is not installed")
 	def test_compare_reports_a_breaking_change_against_git_head(self) -> None:

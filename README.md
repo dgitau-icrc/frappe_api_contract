@@ -32,19 +32,36 @@ DocType controller methods are JSON-only; they never produce TypeScript.
 ```bash
 cd $PATH_TO_YOUR_BENCH
 bench get-app https://github.com/icrc/frappe_api_contract --branch develop
-bench install-app frappe_api_contract
 cd apps/frappe_api_contract && yarn install   # openapi-typescript and Swagger UI
 ```
 
+The two commands work on any site of the bench, and without a site at all: the app does not
+have to be installed on a site to generate or compare contracts. Install it only to serve the
+`/swagger` page, which is a website route of the app:
+
+```bash
+bench --site dev.localhost install-app frappe_api_contract
+```
+
 No Python dependencies of its own; it never installs global packages and never edits another
-project's manifest.
+project's manifest. Breaking-change detection calls the external `oasdiff` CLI, which this app
+does not install: install it once (see below) or point at an existing binary.
+
+```bash
+go install github.com/oasdiff/oasdiff@latest     # into $(go env GOPATH)/bin
+oasdiff --version                                # proves the installation
+```
+
+Alternatively unpack a release from
+[oasdiff releases](https://github.com/oasdiff/oasdiff/releases) onto `PATH` or into
+`<bench>/.tools`, which both the host and the containers see.
 
 | Tool                 | Used for                    | Comes from                                                     |
 | -------------------- | --------------------------- | -------------------------------------------------------------- |
 | Frappe framework     | everything                  | the bench                                                      |
 | `openapi-typescript` | TypeScript declarations     | this app (`yarn install`)                                      |
 | `prettier`           | formatting the declarations | the frontend folder's own install                              |
-| `oasdiff` ≥ 1.1      | breaking-change detection   | `<bench>/.tools`, `go install`, a release, or `--oasdiff PATH` |
+| `oasdiff`            | breaking-change detection   | installed separately (`go install`, a release, `<bench>/.tools`), or `--oasdiff PATH` / `$OASDIFF_BIN` |
 | Swagger UI assets    | the `/swagger` page         | `yarn build:swagger` (falls back to the pinned CDN)            |
 
 ## Contract generation
@@ -95,8 +112,10 @@ inside the app's Python package.
 bench compare-api-contract --app <app> --api-folder <folder> [--frontend-folder <path>] [--revision <git-ref>]
 ```
 
-It reads the app from git at `--revision` (default `HEAD`), generates both contracts in a
-temporary directory and runs `oasdiff breaking` for the baseline:
+It reads the app from git at `--revision`, generates both contracts in a temporary directory
+and runs `oasdiff breaking` for the baseline. Without `--revision` the baseline is the branch
+the checkout tracks, on whichever remote it tracks (`upstream/develop`, `origin/main`, …), then
+the current branch of the first remote, then `HEAD`:
 
 | Question                                | How                                                                                                                 |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -107,7 +126,7 @@ Both checks fail the command with exit `1`. Nothing is written or committed.
 
 ```text
 ERR new-required-request-parameter status /api/method/ucm.api.items.list_items
-Breaking API changes detected against 'origin/develop' (oasdiff --fail-on ERR).
+Breaking API changes detected against 'upstream/develop' (oasdiff --fail-on ERR).
 [PASS] TypeScript declarations are up to date: apps/ucm/prot/src/types/api (14 file(s))
 ```
 
@@ -128,7 +147,7 @@ default. With `ERR`, a report that contains only `WARN` lines is printed and the
 `0`; pass `WARN` to make that report fail too. The line after the report names the level used:
 
 ```text
-Breaking API changes detected against 'origin/develop' (oasdiff --fail-on ERR).
+Breaking API changes detected against 'upstream/develop' (oasdiff --fail-on ERR).
 ```
 
 In CI the exit code is the gate:
@@ -144,14 +163,19 @@ In CI the exit code is the gate:
 
 `--fail-on` accepts `ERR` and `WARN` only; any other value is a usage error (exit `2`).
 
-Install `oasdiff` once, or point at a binary with `--oasdiff PATH` / `$OASDIFF_BIN`:
+In CI the checkout is detached, so name the target branch; locally the default is the branch
+the checkout tracks:
 
 ```bash
-mkdir -p ~/frappe-bench/.tools
-curl -sSfL https://github.com/oasdiff/oasdiff/releases/download/v1.43.0/oasdiff_1.43.0_linux_amd64.tar.gz \
-  | tar -xz -C /tmp oasdiff
-install -m 0755 /tmp/oasdiff ~/frappe-bench/.tools/
+bench compare-api-contract --app ucm --api-folder ucm/api --revision upstream/develop
 ```
+
+The command verifies `oasdiff` runs (`oasdiff --version`) before it compares, and stops with
+install guidance when it is missing or unusable. Point at an existing binary with
+`--oasdiff PATH` or `$OASDIFF_BIN`; otherwise it is looked up on `PATH`, then in `$GOBIN`,
+`<bench>/.tools`, `<bench>/env/bin`, `~/go/bin`, `~/.local/bin`, `/usr/local/bin` and
+`/usr/bin`. `pyproject.toml` (`[tool.frappe-api-contract]`) records it as an external
+dependency, because it is a Go binary and `pip`/bench cannot install it.
 
 Options and CI usage: [docs/commands.md](docs/commands.md#compare-api-contract),
 [docs/ci.md](docs/ci.md).

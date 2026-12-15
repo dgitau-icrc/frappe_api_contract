@@ -22,6 +22,12 @@ frappe = ">=16.0.0,<17.0.0"
 [tool.bench.dev-dependencies]
 # package_name = "~=1.1.0"
 
+# oasdiff is a Go CLI, not a Python package: listing it in [project.dependencies] would make
+# `pip install` fail, and bench does not install binaries. compare-api-contract verifies it is
+# on PATH and usable before comparing; see docs/commands.md for the installation options.
+[tool.frappe-api-contract]
+oasdiff = "https://github.com/oasdiff/oasdiff/releases"
+
 # These apt dependencies will be installed from Ubuntu repositories when you host your app on Frappe Cloud
 [deploy.dependencies.apt]
 packages = []

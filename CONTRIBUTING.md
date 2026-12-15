@@ -11,11 +11,12 @@ into an application repository unless the user asked for it.
 ```bash
 cd $PATH_TO_YOUR_BENCH
 bench get-app https://github.com/icrc/frappe_api_contract --branch develop
-bench install-app frappe_api_contract
 cd apps/frappe_api_contract && yarn install
+bench --site dev.localhost install-app frappe_api_contract   # only for /swagger
 ```
 
-Python 3.14 (the bench env), Node and yarn are all you need.
+Python 3.14 (the bench env), Node and yarn are all you need. The app does not have to be
+installed on a site for the commands; only the `/swagger` page needs it.
 
 ## Try a change
 
@@ -23,8 +24,13 @@ Python 3.14 (the bench env), Node and yarn are all you need.
 bench --site dev.localhost generate-api-contract \
   --app <app> --api-folder <package>/api --frontend-folder <frontend>
 bench --site dev.localhost compare-api-contract \
-  --app <app> --api-folder <package>/api --frontend-folder <frontend> --revision HEAD
+  --app <app> --api-folder <package>/api --frontend-folder <frontend>
 ```
+
+`compare-api-contract` defaults to the branch the checkout tracks (`git status` names it), so
+pass `--revision <ref>` to compare against something else. It needs the external `oasdiff`
+CLI, which the app does not install: `go install github.com/oasdiff/oasdiff@latest` (or a
+release unpacked onto `PATH`), then check it with `oasdiff --version`.
 
 `/swagger` shows the published contract. After editing the page, run
 `yarn build:swagger` if you want the bundled assets instead of the CDN.
@@ -82,7 +88,8 @@ for JavaScript. Fix issues in your change; do not edit the configuration to sile
 - Regenerate what your change affects and commit the result:
   `generate-api-contract ... --frontend-folder <frontend>`.
 - Prove the committed declarations are current: the same command with `--check`, or
-  `compare-api-contract --frontend-folder <frontend> --revision HEAD`.
+  `compare-api-contract --frontend-folder <frontend>` (its default baseline is the branch the
+  checkout tracks).
 - Keep the OpenAPI output deterministic: no timestamps, absolute paths or runtime ids.
 - Update the docs when a command, option, output or page behaviour changes.
 - Do not introduce Python dependencies; the app uses the framework and the standard library.
