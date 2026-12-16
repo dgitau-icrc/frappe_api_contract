@@ -235,28 +235,41 @@ def common_locations() -> list[Path]:
 	return locations
 
 
-def run_breaking_change_check(
-	baseline: Path, revision: Path, fail_on: str = "ERR", binary: str | None = None
-) -> tuple[bool, str]:
-	"""Compare the baseline specification of a revision with the current one.
+REPORT_COMMANDS = ("changelog", "breaking", "diff")
+REPORT_FORMATS = ("html", "json", "markdown")
 
-	Returns ``(has_breaking_changes, report)``.
+
+def report(command: str, base: Path, current: Path, format: str, binary: str | None = None) -> str:
+	"""Run one oasdiff report and return it.
+
+	No ``--fail-on`` is passed, so detected API changes never make oasdiff exit with a
+	failure: its reports are advisory. A non-zero exit is therefore an operational error,
+	such as an unreadable specification or a rejected option, and is reported as one.
 	"""
-	executable = find_binary(binary)
-	command = [str(executable), "breaking", str(baseline), str(revision), "--fail-on", fail_on]
+	if command not in REPORT_COMMANDS:  # pragma: no cover - guarded by the caller
+		raise ContractError(f"Unsupported oasdiff report: {command}.")
+	if format not in REPORT_FORMATS:  # pragma: no cover - guarded by the caller
+		raise ContractError(f"Unsupported oasdiff report format: {format}.")
 
+	return run([command, str(base), str(current), "--format", format], binary)
+
+
+def run(command: list[str], binary: str | None = None) -> str:
+	"""Run oasdiff and return its output; a non-zero exit is an operational error."""
+	executable = find_binary(binary)
 	try:
-		result = subprocess.run(command, capture_output=True, text=True, check=False)
+		result = subprocess.run([str(executable), *command], capture_output=True, text=True, check=False)
 	except OSError as exc:
 		raise ContractError(f"Failed to run {executable}: {exc}") from exc
 
-	report = f"{result.stdout}{result.stderr}".strip()
-	if result.returncode == 0:
-		return False, report
-	if result.returncode == 1:
-		return True, report
+	if result.returncode != 0:
+		message = (result.stderr or result.stdout).strip()
+		reason = f": {message}" if message else "."
+		raise ContractError(
+			f"oasdiff {' '.join(command[:2])} failed with exit code {result.returncode}{reason}"
+		)
 
-	raise ContractError(f"oasdiff failed with exit code {result.returncode}: {report}")
+	return result.stdout
 
 
 def _download(url: str) -> bytes:

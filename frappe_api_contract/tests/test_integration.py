@@ -10,6 +10,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from frappe_api_contract.commands.compare import compare_specifications
 from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.generator.pipeline import ContractRequest, build_specification, run
 from frappe_api_contract.tests.support import (
@@ -21,7 +22,7 @@ from frappe_api_contract.tests.support import (
 )
 from frappe_api_contract.utils import oasdiff
 from frappe_api_contract.utils.console import Console
-from frappe_api_contract.utils.oasdiff import run_breaking_change_check
+from frappe_api_contract.utils.oasdiff import verify
 
 install_frappe_stub()
 
@@ -164,23 +165,33 @@ class EndToEndTest(unittest.TestCase):
 		self.assertEqual(code, 0)
 		self.assertIn("Contract validation successful.", output)
 
-	def test_breaking_change_is_reported_against_the_published_baseline(self) -> None:
+	def test_breaking_change_is_reported_without_failing_the_comparison(self) -> None:
 		self.generate()
 		self.replace_api(BREAKING)
-
 		specification = build_specification(self.package.app, self.package.api_folder, Console())
-		current = self.root / "current.json"
-		current.write_text(specification.text, encoding="utf-8")
-
 		binary = install_fake_oasdiff(self.root / "bin")
+
 		with (
 			mock.patch.dict(os.environ, {"PATH": f"{binary.parent}:{os.environ.get('PATH', '')}"}),
 			mock.patch.object(oasdiff, "common_locations", return_value=[]),
 		):
-			breaking, report = run_breaking_change_check(self.site_spec_file, current, "ERR")
+			comparison = compare_specifications(
+				app=self.package.app,
+				folder=self.package.api_folder,
+				baseline_revision="published",
+				base_commit="0" * 40,
+				baseline=self.site_spec_file.read_text(encoding="utf-8"),
+				current=specification,
+				tool=verify(),
+			)
 
-		self.assertTrue(breaking)
-		self.assertIn("new-required-request-parameter status", report)
+		self.assertGreaterEqual(comparison.counts["warnings"], 1)
+		self.assertGreaterEqual(comparison.counts["breaking"], 1)
+		self.assertEqual(comparison.counts["potential"], 0)
+		self.assertEqual(
+			{finding.check for finding in comparison.findings},
+			{"new-required-request-parameter"},
+		)
 
 	def test_missing_oasdiff_is_reported(self) -> None:
 		with (
@@ -190,7 +201,7 @@ class EndToEndTest(unittest.TestCase):
 			mock.patch.object(oasdiff, "common_locations", return_value=[]),
 		):
 			with self.assertRaises(ContractError) as raised:
-				run_breaking_change_check(self.site_spec_file, self.site_spec_file)
+				oasdiff.report("changelog", self.site_spec_file, self.site_spec_file, "json")
 
 		self.assertIn("oasdiff was not found", str(raised.exception))
 

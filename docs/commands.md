@@ -2,10 +2,10 @@
 
 # Command reference
 
-| Command | Purpose |
-| ------- | ------- |
-| `generate-api-contract` | Build the contract, write the JSON and the TypeScript declarations. |
-| `compare-api-contract` | Fail on a breaking change against a git revision, and on stale declarations. |
+| Command                 | Purpose                                                                                       |
+| ----------------------- | --------------------------------------------------------------------------------------------- |
+| `generate-api-contract` | Build the contract, write the JSON and the TypeScript declarations.                           |
+| `compare-api-contract`  | Report API changes against a git revision (advisory) and validate the committed declarations. |
 
 Both accept `--verbose`. `--site` is a bench option, not a command option; both commands work
 without one. Every relative path is read from the app root, `apps/<app>/`, never from the
@@ -20,22 +20,22 @@ bench generate-api-contract --app ucm --api-folder ucm/api --spec-file openapi.j
 bench generate-api-contract --app ucm --spec-file build/openapi.json
 ```
 
-| Option | Default | Meaning |
-| ------ | ------- | ------- |
-| `--app` | **required** | Installed application to document. Prompted at a terminal, a usage error in CI. |
-| `--api-folder` | — | Scan only this folder. Omit it to document every whitelisted method of the application, DocType controller methods included. |
-| `--frontend-folder` | — | Write the declarations here. Omit it and no declarations are generated. |
-| `--frontend-output` | `src/types/api` | Folder inside the frontend that receives one `.ts` per module. Needs `--frontend-folder`. |
-| `--spec-file` | — | Write the JSON to this `.json` file. |
-| `--check` | off | Report whether the committed declarations are current; writes nothing, including no JSON. |
-| `--verbose` | off | Print discovery and generation diagnostics. |
+| Option              | Default         | Meaning                                                                                                                      |
+| ------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `--app`             | **required**    | Installed application to document. Prompted at a terminal, a usage error in CI.                                              |
+| `--api-folder`      | —               | Scan only this folder. Omit it to document every whitelisted method of the application, DocType controller methods included. |
+| `--frontend-folder` | —               | Write the declarations here. Omit it and no declarations are generated.                                                      |
+| `--frontend-output` | `src/types/api` | Folder inside the frontend that receives one `.ts` per module. Needs `--frontend-folder`.                                    |
+| `--spec-file`       | —               | Write the JSON to this `.json` file.                                                                                         |
+| `--check`           | off             | Report whether the committed declarations are current; writes nothing, including no JSON.                                    |
+| `--verbose`         | off             | Print discovery and generation diagnostics.                                                                                  |
 
 ### Where the output goes
 
-| Output | Written when |
-| ------ | ------------ |
-| `sites/<site>/openapi/<app>.json` | `bench --site` is used; this is what `/swagger` serves. |
-| `--spec-file` | Always when passed. `--check` never writes it. |
+| Output                             | Written when                                               |
+| ---------------------------------- | ---------------------------------------------------------- |
+| `sites/<site>/openapi/<app>.json`  | `bench --site` is used; this is what `/swagger` serves.    |
+| `--spec-file`                      | Always when passed. `--check` never writes it.             |
 | `<frontend>/src/types/api/**/*.ts` | `--frontend-folder` is passed. `--check` compares instead. |
 
 One output is required when generating: `bench --site`, `--spec-file` or `--frontend-folder`
@@ -47,14 +47,14 @@ One output is required when generating: `bench --site`, `--spec-file` or `--fron
 
 ### Paths
 
-| You pass | Resolved to (`--app ucm`) |
-| -------- | ------------------------- |
-| `--api-folder ucm/api` | `apps/ucm/ucm/api` |
-| `--api-folder` (omitted) | the whole `apps/ucm/ucm/` package |
-| `--spec-file build/contract.json` | `apps/ucm/build/contract.json` |
-| `--frontend-folder prot` | `apps/ucm/prot` |
-| `--frontend-folder /home/me/web` | `/home/me/web` |
-| `--frontend-output src/client/api` | `<frontend>/src/client/api` |
+| You pass                           | Resolved to (`--app ucm`)         |
+| ---------------------------------- | --------------------------------- |
+| `--api-folder ucm/api`             | `apps/ucm/ucm/api`                |
+| `--api-folder` (omitted)           | the whole `apps/ucm/ucm/` package |
+| `--spec-file build/contract.json`  | `apps/ucm/build/contract.json`    |
+| `--frontend-folder prot`           | `apps/ucm/prot`                   |
+| `--frontend-folder /home/me/web`   | `/home/me/web`                    |
+| `--frontend-output src/client/api` | `<frontend>/src/client/api`       |
 
 Paths inside the app are passed from its base (`prot`, `ucm/api`), never prefixed with it.
 The API folder must stay inside the app's Python package. `--spec-file` must be a `.json`
@@ -82,55 +82,87 @@ bench generate-api-contract \
 `--check` prints a `[PASS]`/`[FAIL]` line per step and exits `1` when the declarations are
 missing or outdated, with the changed and stale files under `--verbose`.
 
-
 ## compare-api-contract
 
 ```bash
 bench compare-api-contract --app ucm --api-folder ucm/api
 bench compare-api-contract \
-  --app ucm --api-folder ucm/api --frontend-folder prot
+  --app ucm --api-folder ucm/api --report
 bench compare-api-contract --app ucm --api-folder ucm/api --revision upstream/develop
 ```
 
-It answers two questions without writing anything:
+It generates the specification from the code at `--revision`, generates the one from the
+working tree, and lists the **warnings** between them. The baseline is never read from a
+committed JSON. Only errors and warnings are reported, and a renamed field is one warning
+instead of a removal plus an addition: a dropped name and an added one on the same endpoint
+are paired when they differ by a couple of characters or one continues the other, so
+`image` → `imagesssk` is a rename, not an unknown field. The comparison is **advisory**:
+oasdiff is never given `--fail-on`, so `ERR` and `WARN` changes are shown as warnings and the
+command exits `0`. Informational changes stay in the detailed oasdiff changelog. A run
+without warnings is not proof that the API is backward compatible.
 
-1. **Did the API break?** It exports the app from git at `--revision` into a temporary
-   directory, generates the contract there and for the working tree, and runs
-   `oasdiff breaking <baseline> <current> --fail-on <ERR|WARN>`. Removed endpoints, removed
-   or newly required parameters, removed response properties and incompatible type changes
-   fail the run.
-2. **Are the committed declarations current?** With `--frontend-folder`, the declarations
-   are regenerated from the current code into a temporary directory and compared with the
-   committed ones. Missing, changed or stale files fail the run. This is the same check as
-   `generate-api-contract --check`, and it uses the frontend's own prettier.
+With `--frontend-folder` the committed TypeScript declarations are validated too. That check,
+like `generate-api-contract --check`, exits `1` when the declarations are missing or stale: it
+is the synchronization gate, not the advisory comparison.
 
-| Option | Default | Meaning |
-| ------ | ------- | ------- |
-| `--app` | **required** | Installed application to compare. |
-| `--api-folder` | required (prompted) | Folder that defines the API contract, from the app root. |
-| `--revision` | the tracked branch | Commit, branch or tag that provides the baseline. Defaults to the branch the checkout tracks, on whichever remote it tracks (for example `upstream/develop`, never a hard-coded `origin/develop`), then to the current branch of the first remote, then `HEAD`. Must exist locally: `git fetch` it in CI. |
-| `--fail-on` | `ERR` | oasdiff level that fails the run: `ERR` (definite breaks) or `WARN` (also unconfirmed breaks). |
-| `--frontend-folder` | — | Validate this frontend's committed declarations too. |
-| `--frontend-output` | `src/types/api` | Folder inside the frontend. Needs `--frontend-folder`. |
-| `--oasdiff` | — | Path to the binary; defaults to `$OASDIFF_BIN`, then `PATH`, then the usual install locations. Verified with `--version` before the comparison runs. |
-| `--verbose` | off | Print diagnostics, changed/stale files and the first diff. |
-
-`--fail-on` is oasdiff's option, passed unchanged. `ERR` is a definite breaking change and the
-default; `WARN` is one oasdiff cannot confirm from the specification alone. `oasdiff breaking`
-reports those two levels, so they are the only accepted values. With `ERR`, a report of only
-`WARN` changes is printed but the exit code stays `0`; `WARN` makes it exit `1`. An `ERR` change
-exits `1` even when `--fail-on` is omitted. Any other value is a usage error (exit `2`).
-
-Example output:
+| Option              | Default                             | Meaning                                                                                                                                                                                                                                                                                                                        |
+| ------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--app`             | **required**                        | Installed application to compare.                                                                                                                                                                                                                                                                                              |
+| `--api-folder`      | required (prompted)                 | Folder that defines the API contract, from the app root.                                                                                                                                                                                                                                                                       |
+| `--revision`        | the tracked branch                  | Commit, branch or tag whose code generates the baseline contract. Defaults to the branch the checkout tracks, on whichever remote it tracks (for example `upstream/develop`, never a hard-coded `origin/develop`), then to the current branch of the first remote, then `HEAD`. A missing `remote/branch` is fetched first. |
+| `--repository`      | the app's repository                | Git repository whose history provides the baseline. CI passes the pull-request checkout, whose history is complete. |
+| `--report`          | off                                 | Save the warnings as `<run>.md` under `api-contract/reports`, named after the run's time and base revision. Nothing is saved when there are no warnings. |
+| `--report-dir`      | —                                   | Save `<run>.md` in this folder, or at this exact `.md` path, relative to the repository root or absolute. Implies `--report`. |
+| `--summary-file`    | `$GITHUB_STEP_SUMMARY`              | Append the Markdown summary here.                                                                                                                                                                                                                                                                                              |
+| `--frontend-folder` | —                                   | Validate this frontend's committed declarations too.                                                                                                                                                                                                                                                                           |
+| `--frontend-output` | `src/types/api`                     | Folder inside the frontend. Needs `--frontend-folder`.                                                                                                                                                                                                                                                                         |
+| `--oasdiff`         | —                                   | Path to the binary; defaults to `$OASDIFF_BIN`, then `PATH`, then the usual install locations. Verified with `--version` before the comparison runs.                                                                                                                                                                           |
+| `--verbose`         | off                                 | Print diagnostics, including the fetch of a missing base branch.                                                                                                                                                                                                                                                               |
 
 ```text
-ERR new-required-request-parameter status /api/method/ucm.api.items.list_items
-Breaking API changes detected against 'upstream/develop' (oasdiff --fail-on ERR).
+API warnings against 'upstream/develop' (a1b2c3d4e5f6)
+  2 warnings (1 breaking, 1 potential) — advisory only, they never fail this command.
+  Advisory: review the warnings; the comparison does not block CI.
+  Report: api-contract/reports/2026-12-16T053907Z-origin-develop-a1b2c3d4e5f6.md
 [PASS] TypeScript declarations are up to date: apps/ucm/prot/src/types/api (14 file(s))
 ```
 
-Nothing is written into the repository or the working tree. The baseline is always a git
-revision, never an artifact produced earlier in the same run.
+### Reports
+
+The run saves one file, named after its time and base revision
+(`api-contract/reports/2026-12-16T053907Z-origin-develop-a1b2c3d4e5f6.md`):
+
+```markdown
+# API Warnings
+
+**Application:** `ucm`
+**Comparison:** `origin/develop` (a1b2c3d4e5f6) → working tree
+**API folder:** `ucm/api`
+**Result:** Completed — 2 warnings (1 breaking, 1 potential)
+
+> These warnings are advisory and do not fail CI.
+
+- **breaking** `POST /api/method/ucm.api.items.remove` — API path removed without deprecation
+- **potential** `GET /api/method/ucm.api.items.list_items` — the `query` request parameter `status` became required
+```
+
+A finding is shown as a warning with a `breaking` (oasdiff `ERR`) or `potential` (`WARN`)
+tag, with oasdiff's explanation. Informational changes are not part of the report.
+
+Reports are saved only when asked for and when there are warnings: `--report` creates one
+`<run>.md` file under `api-contract/reports`, `--report-dir DIR` writes `<run>.md` into that
+folder or at the exact `.md` path passed. Without either, nothing is written and the command
+says how to enable it. The file is an ordinary file inside the selected application's
+repository, so it can be committed or ignored by the project as it prefers; nothing is added
+to git automatically. `scripts/compare-api-contract.sh` wraps the command for developers and
+CI.
+
+### A new API folder
+
+When `--api-folder` did not exist at `--revision`, the baseline is an empty contract: the
+command says so, and the new endpoints are informational, so they do not appear as warnings.
+A revision that cannot be resolved, a code base that cannot be generated, a missing oasdiff or
+an unwritable report does fail the command (exit `2`).
 
 ### Getting oasdiff
 
@@ -170,8 +202,8 @@ CI can let the command install it (the default) or install it explicitly and poi
 
 ## Exit codes
 
-| Code | Meaning |
-| ---- | ------- |
-| `0` | Success; no breaking change; declarations current. |
-| `1` | Breaking change, or declarations missing/outdated (`--check` and `compare-api-contract`). |
-| `2` | Invalid input, unknown app, missing option, discovery/generation/validation/write failure, or no oasdiff binary. |
+| Code | Meaning                                                                                                                                                                        |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0`  | Success: the comparison ran, whatever it reported; declarations current.                                                                                                       |
+| `1`  | TypeScript declarations missing or outdated (`--check` and `compare-api-contract --frontend-folder`).                                                                          |
+| `2`  | Invalid input, unknown app, missing option, discovery/generation/validation/write failure, missing oasdiff, or a failed comparison/report. |

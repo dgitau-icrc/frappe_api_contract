@@ -17,14 +17,13 @@ from frappe_api_contract.exceptions import ContractError
 from frappe_api_contract.tests.support import (
 	install_fake_oasdiff,
 	install_frappe_stub,
-	reset_frappe_stub,
 )
 from frappe_api_contract.utils import oasdiff
 from frappe_api_contract.utils.oasdiff import (
 	Executable,
 	Release,
 	find_binary,
-	run_breaking_change_check,
+	report,
 	verify,
 )
 
@@ -463,57 +462,85 @@ class DeclarationTest(unittest.TestCase):
 		self.assertNotIn("oasdiff", project["project"]["dependencies"])
 
 
-class RunCheckTest(unittest.TestCase):
+class ReportTest(unittest.TestCase):
 	def setUp(self) -> None:
-		reset_frappe_stub()
-		self._temporary = tempfile.TemporaryDirectory(prefix="fac-oasdiff-run-")
+		self._temporary = tempfile.TemporaryDirectory(prefix="fac-oasdiff-report-")
 		self.root = Path(self._temporary.name)
-		self.baseline = self.root / "base.json"
-		self.baseline.write_text("{}", encoding="utf-8")
-		self.revision = self.root / "new.json"
-		self.revision.write_text("{}", encoding="utf-8")
+		self.base = self.root / "base.json"
+		self.base.write_text("{}", encoding="utf-8")
+		self.current = self.root / "current.json"
+		self.current.write_text("{}", encoding="utf-8")
 		self.addCleanup(self._temporary.cleanup)
 
-	def test_exit_code_1_means_breaking(self) -> None:
-		script = self.root / "failing"
-		script.write_text("#!/bin/sh\necho 'ERR endpoint-removed'\nexit 1\n", encoding="utf-8")
-		script.chmod(0o755)
+	def script(self, body: str) -> Path:
+		binary = self.root / "oasdiff"
+		binary.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+		binary.chmod(0o755)
+		return binary
 
-		breaking, report = run_breaking_change_check(self.baseline, self.revision, "ERR", str(script))
+	def test_a_report_is_returned_without_failing_on_the_changes(self) -> None:
+		binary = self.script("echo '[]'")
 
-		self.assertTrue(breaking)
-		self.assertIn("endpoint-removed", report)
+		output = report("changelog", self.base, self.current, "json", str(binary))
 
-	def test_exit_code_0_means_no_change(self) -> None:
-		script = self.root / "clean"
-		script.write_text("#!/bin/sh\necho 'No changes'\nexit 0\n", encoding="utf-8")
-		script.chmod(0o755)
+		self.assertEqual(output, "[]\n")
 
-		breaking, report = run_breaking_change_check(self.baseline, self.revision, "ERR", str(script))
+	def test_findings_do_not_make_the_report_fail(self) -> None:
+		binary = self.script("echo 'ERR endpoint-removed'")
 
-		self.assertFalse(breaking)
-		self.assertIn("No changes", report)
+		self.assertIn("endpoint-removed", report("breaking", self.base, self.current, "json", str(binary)))
 
-	def test_other_exit_codes_are_errors(self) -> None:
-		script = self.root / "broken"
-		script.write_text("#!/bin/sh\necho 'invalid spec' >&2\nexit 4\n", encoding="utf-8")
-		script.chmod(0o755)
+	def test_no_fail_on_flag_is_passed(self) -> None:
+		record = self.root / "arguments.txt"
+		binary = self.script(f'printf "%s\\n" "$@" > "{record}"')
+
+		report("changelog", self.base, self.current, "markdown", str(binary))
+
+		arguments = record.read_text(encoding="utf-8").splitlines()
+		self.assertEqual(arguments[0], "changelog")
+		self.assertIn("--format", arguments)
+		self.assertEqual(arguments[arguments.index("--format") + 1], "markdown")
+		self.assertNotIn("--fail-on", arguments)
+		self.assertNotIn("--fail-on-diff", arguments)
+
+	def test_a_non_zero_exit_is_an_operational_error(self) -> None:
+		binary = self.script("echo 'invalid spec' >&2; exit 1")
 
 		with self.assertRaises(ContractError) as raised:
-			run_breaking_change_check(self.baseline, self.revision, "ERR", str(script))
+			report("diff", self.base, self.current, "html", str(binary))
 
-		self.assertIn("invalid spec", str(raised.exception))
+		message = str(raised.exception)
+		self.assertIn("exit code 1", message)
+		self.assertIn("invalid spec", message)
 
-	def test_a_failing_oasdiff_invocation_is_reported(self) -> None:
-		binary = self.root / "oasdiff"
-		binary.write_text("#!/bin/sh\n", encoding="utf-8")
-		binary.chmod(0o755)
+	def test_a_failure_without_output_is_reported(self) -> None:
+		binary = self.script("exit 4")
+
+		with self.assertRaises(ContractError) as raised:
+			report("changelog", self.base, self.current, "json", str(binary))
+
+		self.assertIn("failed with exit code 4.", str(raised.exception))
+
+	def test_a_failing_invocation_is_reported(self) -> None:
+		binary = self.script("exit 0")
 
 		with mock.patch.object(oasdiff.subprocess, "run", side_effect=OSError("boom")):
 			with self.assertRaises(ContractError) as raised:
-				run_breaking_change_check(self.baseline, self.revision, binary=str(binary))
+				report("changelog", self.base, self.current, "json", str(binary))
 
 		self.assertIn("Failed to run", str(raised.exception))
+
+	def test_an_unsupported_report_is_rejected(self) -> None:
+		with self.assertRaises(ContractError) as raised:
+			report("validate", self.base, self.current, "json")
+
+		self.assertIn("Unsupported oasdiff report", str(raised.exception))
+
+	def test_an_unsupported_format_is_rejected(self) -> None:
+		with self.assertRaises(ContractError) as raised:
+			report("changelog", self.base, self.current, "xml")
+
+		self.assertIn("Unsupported oasdiff report format", str(raised.exception))
 
 
 if __name__ == "__main__":

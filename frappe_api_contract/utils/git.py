@@ -9,6 +9,7 @@ import tarfile
 from pathlib import Path
 
 from frappe_api_contract.exceptions import ContractError
+from frappe_api_contract.utils.console import Console
 
 BINARY_NAME = "git"
 DEFAULT_REMOTE = "origin"
@@ -37,16 +38,44 @@ def repository_root(folder: Path) -> Path:
 	return Path(result.stdout.strip()).resolve()
 
 
-def resolve_revision(repository: Path, revision: str) -> str:
-	"""The commit ``revision`` points at, or a ContractError when it cannot be resolved."""
-	commit = _commit(repository, revision)
-	if commit is None:
-		raise ContractError(
-			f"Git revision '{revision}' was not found in {repository}. "
-			"Pass a commit, branch or tag with --revision."
-		)
+def resolve_revision(repository: Path, revision: str, console: Console | None = None) -> str:
+	"""The commit ``revision`` points at, or a ContractError when it cannot be resolved.
 
-	return commit
+	A ``remote/branch`` that is missing locally is fetched first, so a pull request can
+	compare against the branch it targets without a separate fetch step.
+	"""
+	if commit := _commit(repository, revision):
+		return commit
+	if fetch_reference(repository, revision, console) and (commit := _commit(repository, revision)):
+		return commit
+
+	raise ContractError(
+		f"Git revision '{revision}' was not found in {repository}. "
+		"Pass a commit, branch or tag with --revision."
+	)
+
+
+def fetch_reference(repository: Path, revision: str, console: Console | None = None) -> bool:
+	"""Fetch ``remote/branch`` when that remote-tracking ref is missing locally."""
+	remote, _, branch = revision.partition("/")
+	if not branch or remote not in remotes(repository):
+		return False
+
+	if console:
+		console.detail(f"'{revision}' is not available locally; fetching {branch} from {remote}")
+	result = _run(
+		[
+			find_binary(),
+			"-C",
+			str(repository),
+			"fetch",
+			"--quiet",
+			"--no-tags",
+			remote,
+			f"refs/heads/{branch}:refs/remotes/{remote}/{branch}",
+		]
+	)
+	return result.returncode == 0
 
 
 def current_branch(repository: Path) -> str | None:
