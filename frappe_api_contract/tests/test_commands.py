@@ -161,7 +161,7 @@ class CommandTest(unittest.TestCase):
 	def test_commands_are_registered(self) -> None:
 		self.assertEqual(
 			sorted(command.name for command in commands),
-			["compare-api-contract", "generate-api-contract"],
+			["compare-api-contract", "generate-api-contract", "test-api-contract"],
 		)
 
 	def test_default_api_folder_follows_the_application(self) -> None:

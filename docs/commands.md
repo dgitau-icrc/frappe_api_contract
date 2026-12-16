@@ -6,10 +6,11 @@
 | ----------------------- | --------------------------------------------------------------------------------------------- |
 | `generate-api-contract` | Build the contract, write the JSON and the TypeScript declarations.                           |
 | `compare-api-contract`  | Report API changes against a git revision (advisory) and validate the committed declarations. |
+| `test-api-contract`     | Run the contract against a running site with Schemathesis and fail on violations.             |
 
-Both accept `--verbose`. `--site` is a bench option, not a command option; both commands work
-without one. Every relative path is read from the app root, `apps/<app>/`, never from the
-bench. Neither command needs the app installed on a site: installing it only adds the
+All three accept `--verbose`. `--site` is a bench option, not a command option; the commands
+work without one. Every relative path is read from the app root, `apps/<app>/`, never from the
+bench. None of them needs the app installed on a site: installing it only adds the
 `/swagger` page (see [swagger.md](swagger.md)).
 
 ## generate-api-contract
@@ -200,10 +201,76 @@ CI can let the command install it (the default) or install it explicitly and poi
     oasdiff --version
 ```
 
+## test-api-contract
+
+```bash
+bench test-api-contract --app ucm --api-folder ucm/api \
+  --url http://test.localhost:8000 \
+  --auth-header "Authorization: token $TOKEN"
+bench test-api-contract --spec-file build/ucm-openapi.json --url http://test.localhost:8000
+bench test-api-contract --app ucm --api-folder ucm/api --url http://test.localhost:8000 --dry-run
+```
+
+It generates the specification with the same generator as `generate-api-contract`, writes a
+copy whose `servers` are replaced by `--url`, and runs [Schemathesis](https://schemathesis.readthedocs.io/)
+against the running site. With `--spec-file` the specification is used as it is: it is never
+regenerated. Violations fail the command (exit `1`), unlike the advisory comparison.
+
+> Schemathesis sends generated requests that can create, modify and delete records. Target a
+> disposable test site only; `--url` has no default and must always be passed.
+
+| Option              | Default | Meaning                                                                                                                   |
+| ------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `--app`             | —       | Application whose contract is tested. Required unless `--spec-file` is passed.                                            |
+| `--api-folder`      | —       | Test only this folder. Omit it to test every whitelisted method of the application. Only used with `--app`.               |
+| `--spec-file`       | —       | Use this `.json` OpenAPI document, written earlier. It is never regenerated.                                              |
+| `--url`             | **required** | Base URL of the running site. Overrides the `servers` of the specification.                                          |
+| `--auth-header`     | —       | One header as `Name: value`, sent with every request. Redacted from logs and reports.                                      |
+| `--max-examples`    | `10`    | Fuzzing examples per operation. Larger finds more, on a site that can lose its data.                                      |
+| `--workers`         | `1`     | Concurrent workers, 1 to 64.                                                                                              |
+| `--seed`            | —       | Random seed, so a failing run can be repeated.                                                                            |
+| `--exclude-path`    | —       | Documented path to leave untested. Repeat for several.                                                                    |
+| `--report-dir`      | —       | Write `<run>.md` and `<run>.json` here. Nothing is saved otherwise.                                                       |
+| `--dry-run`         | off     | Validate the specification, the exclusions and the execution configuration; send no request.                              |
+| `--schemathesis`    | —       | Path to the executable. Defaults to `$SCHEMATHESIS_BIN`, then `PATH`, the bench, then `uvx`. Nothing is installed.          |
+| `--verbose`         | off     | Print discovery, generation and execution diagnostics.                                                                    |
+
+```text
+Runtime contract test
+  Target: http://test.localhost:8000
+  Operations: 12 selected
+  Schemathesis sends generated requests, including requests that create, modify or delete records. ...
+Runtime contract test: Failed — 3 failed checks across 1 operation
+  Target: http://test.localhost:8000
+  Operations tested: 12 (10 passed, 3 failed checks)
+  Duration: 18.4 s
+  Report: api-contract/runtime/2026-12-16T053907Z-ucm.md (+ 2026-12-16T053907Z-ucm.json)
+  Runtime contract violations fail this command; fix them or exclude the endpoint.
+```
+
+### Reports
+
+`--report-dir DIR` writes two files per run, named after its time and the application: a
+Markdown report for humans and a JSON report for tools. Both list the target URL, the
+application and API folder, the specification used, the Schemathesis version, the number of
+operations tested, the passing and failing checks, the contract violations with their
+operations, the failed endpoints, the duration, the seed and a reproduction command. The
+authentication header never appears in either file. When `$GITHUB_STEP_SUMMARY` is set, the
+Markdown report is appended to it.
+
+### Schemathesis
+
+`schemathesis` is an external CLI, not a Frappe dependency, and the app never installs it.
+`--schemathesis PATH`, `$SCHEMATHESIS_BIN`, `PATH`, `<bench>/.tools`, `<bench>/env/bin`,
+`~/.local/bin`, `/usr/local/bin`, `/usr/bin`, then `uvx`, in that order. The executable is
+proven with `--version` before any request; when it is missing the command stops with the
+installation options (`uvx schemathesis`, `pip install schemathesis`, `pipx install
+schemathesis`). Schemathesis 4.x is required. Full guide: [runtime.md](runtime.md).
+
 ## Exit codes
 
 | Code | Meaning                                                                                                                                                                        |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `0`  | Success: the comparison ran, whatever it reported; declarations current.                                                                                                       |
-| `1`  | TypeScript declarations missing or outdated (`--check` and `compare-api-contract --frontend-folder`).                                                                          |
-| `2`  | Invalid input, unknown app, missing option, discovery/generation/validation/write failure, missing oasdiff, or a failed comparison/report. |
+| `0`  | Success: the comparison ran, whatever it reported; declarations current; every runtime check passed.                                                                           |
+| `1`  | TypeScript declarations missing or outdated (`--check` and `compare-api-contract --frontend-folder`), or runtime contract violations (`test-api-contract`).                    |
+| `2`  | Invalid input, unknown app, missing option, discovery/generation/validation/write failure, missing oasdiff or schemathesis, or a failed comparison/run/report.                  |

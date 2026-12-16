@@ -247,6 +247,162 @@ if __name__ == "__main__":
 '''
 
 
+FAKE_SCHEMATHESIS_SOURCE = '''#!/usr/bin/env python3
+"""Stand-in for the Schemathesis CLI used by the test suite.
+
+It never sends a request: it reads the specification it is given, writes the JSON report
+``test-api-contract`` asks for, and exits with the code FAKE_SCHEMATHESIS_EXIT selects.
+"""
+import json
+import os
+import sys
+
+VERSION = "4.0.0-fake"
+METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
+VALUE_OPTIONS = {
+	"--config-file": "config_file",
+	"--url": "url",
+	"--max-examples": "max_examples",
+	"--workers": "workers",
+	"--seed": "seed",
+	"--report": "report",
+	"--report-json-path": "report_json_path",
+}
+
+
+def fail(message, code=2):
+	print("Error: " + message, file=sys.stderr)
+	return code
+
+
+def configured_headers(path):
+	"""Resolve the ${PLACEHOLDER} values of the generated configuration file."""
+	if not path:
+		return {}
+	found = {}
+	section = None
+	with open(path, encoding="utf-8") as handle:
+		for line in handle:
+			line = line.strip()
+			if line.startswith("["):
+				section = line
+				continue
+			if section != "[headers]" or "=" not in line:
+				continue
+			name, _, placeholder = line.partition("=")
+			variable = placeholder.strip().strip('"').replace("${", "").replace("}", "")
+			found[name.strip().strip('"')] = os.environ.get(variable)
+	return found
+
+
+def parse(argv):
+	options = {"headers": [], "exclude_paths": [], "specification": None}
+	command = None
+	index = 0
+	while index < len(argv):
+		argument = argv[index]
+		if argument in VALUE_OPTIONS:
+			options[VALUE_OPTIONS[argument]] = argv[index + 1]
+			index += 2
+			continue
+		if argument in ("-H", "--header"):
+			options["headers"].append(argv[index + 1])
+			index += 2
+			continue
+		if argument in ("-E", "--exclude-path"):
+			options["exclude_paths"].append(argv[index + 1])
+			index += 2
+			continue
+		if argument.startswith("-"):
+			index += 1
+			continue
+		if command is None:
+			command = argument
+		elif options["specification"] is None:
+			options["specification"] = argument
+		index += 1
+	return options
+
+
+def operations(specification):
+	with open(specification, encoding="utf-8") as handle:
+		document = json.load(handle)
+	found = []
+	for path, item in (document.get("paths") or {}).items():
+		for method in item:
+			if method.lower() in METHODS:
+				found.append(method.upper() + " " + path)
+	return found
+
+
+def main(argv):
+	if "--version" in argv:
+		print("schemathesis " + VERSION)
+		return 0
+
+	options = parse(argv)
+	if options["specification"] is None:
+		return fail("a specification is required")
+	if not options.get("url"):
+		return fail("--url is required")
+
+	found = operations(options["specification"])
+	exit_code = int(os.environ.get("FAKE_SCHEMATHESIS_EXIT", "0"))
+	failures = []
+	errors = []
+	headers = configured_headers(options.get("config_file"))
+
+	for name, value in headers.items():
+		print("Configured header: " + name + ": " + (value or ""))
+
+	if os.environ.get("FAKE_SCHEMATHESIS_ERRORS") == "1":
+		errors = [{"title": "Schema loading failed"}]
+		exit_code = 2
+	if exit_code == 1 and found:
+		count = int(os.environ.get("FAKE_SCHEMATHESIS_COUNT", "2"))
+		failures = [
+			{
+				"type": "ServerError",
+				"title": "Server error",
+				"severity": "critical",
+				"count": count,
+				"operations": [found[0]],
+			}
+		]
+		print("FAILED " + found[0])
+
+	report_path = options.get("report_json_path")
+	if report_path and os.environ.get("FAKE_SCHEMATHESIS_NO_REPORT") != "1":
+		report = {
+			"schemathesis_version": VERSION,
+			"operations": {"total": len(found), "selected": len(found), "tested": len(found)},
+			"failures": failures,
+			"errors": errors,
+			"seed": int(options.get("seed") or 987654),
+			"command": " ".join(sys.argv[1:]),
+			"config_file": options.get("config_file"),
+			"headers": headers,
+			"exclude_paths": options["exclude_paths"],
+		}
+		with open(report_path, "w", encoding="utf-8") as handle:
+			json.dump(report, handle, indent=2, sort_keys=True)
+
+	return exit_code
+
+
+if __name__ == "__main__":
+	sys.exit(main(sys.argv[1:]))
+'''
+
+
+def install_fake_schemathesis(directory: Path) -> Path:
+	directory.mkdir(parents=True, exist_ok=True)
+	script = directory / "schemathesis"
+	script.write_text(FAKE_SCHEMATHESIS_SOURCE, encoding="utf-8")
+	script.chmod(0o755)
+	return script
+
+
 def install_fake_oasdiff(directory: Path) -> Path:
 	directory.mkdir(parents=True, exist_ok=True)
 	script = directory / "oasdiff"
