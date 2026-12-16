@@ -23,12 +23,18 @@ installed on a site for the commands; only the `/swagger` page needs it.
 ```bash
 bench --site dev.localhost generate-api-contract \
   --app <app> --api-folder <package>/api --frontend-folder <frontend>
-bench --site dev.localhost compare-api-contract \
-  --app <app> --api-folder <package>/api --frontend-folder <frontend>
+./scripts/compare-api-contract.sh --app <app> --api-folder <package>/api --report
 ```
 
-`compare-api-contract` defaults to the branch the checkout tracks (`git status` names it), so
-pass `--revision <ref>` to compare against something else. The first run installs the pinned
+`compare-api-contract` generates the contract from the code at `--revision` (the branch the
+checkout tracks by default, `git status` names it) and lists the warnings against the working
+tree. Its warnings are advisory: breaking changes are reported, never enforced, and
+informational changes are not part of the short report; a renamed field is one warning, not a
+removal plus an addition. `--report` saves a new `<run>.md` per run under
+`api-contract/reports` in the app's repository (only when there are warnings); `--report-dir
+DIR` writes `<run>.md` into that folder or at the exact `.md` path, and without either
+nothing is written. Open the run's `.md` file.
+The reports are ordinary files you can commit or ignore. The first run installs the pinned
 `oasdiff` into `<bench>/.tools` (checksum verified) and checks it with `oasdiff --version`, so
 nothing has to be installed by hand; an air-gapped bench installs it itself and sets
 `OASDIFF_BIN` with `OASDIFF_AUTO_INSTALL=0`.
@@ -60,15 +66,20 @@ python .github/scripts/check-swagger-page.py
 
 ## Continuous integration
 
-| Workflow | What it runs |
-| -------- | ------------ |
-| `.github/workflows/ci.yml` | A bench with `test_site`: the full suite with coverage, then a fixture contract through `generate-api-contract` and `--check`. Nightly against Frappe `version-16`. |
-| `.github/workflows/unit.yml` | The standalone suite with the coverage threshold, and the static `/swagger` page check. No services. |
-| `.github/workflows/linter.yml` | Commitlint, the pre-commit hooks, Frappe's Semgrep rules, `pip-audit` and `yarn audit`. |
-| `.github/workflows/betterleaks.yml` | Secret scan of the pull request's commits. |
+| Workflow                            | What it runs                                                                                                                                                                                                                                                      |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.github/workflows/ci.yml`          | A bench with `test_site`: the full suite with coverage, then a fixture contract through `generate-api-contract` and `--check`, then the advisory `compare-api-contract` report (summary and `api-contract-report` artifact). Nightly against Frappe `version-16`. |
+| `.github/workflows/unit.yml`        | The standalone suite with the coverage threshold, and the static `/swagger` page check. No services.                                                                                                                                                              |
+| `.github/workflows/linter.yml`      | Commitlint, the pre-commit hooks, Frappe's Semgrep rules, `pip-audit` and `yarn audit`.                                                                                                                                                                           |
+| `.github/workflows/betterleaks.yml` | Secret scan of the pull request's commits.                                                                                                                                                                                                                        |
 
 Pushes run on `develop` (development) and `main` (stable); every pull request runs
 regardless of its base branch. There are no version branches.
+
+`ci.yml` compares the fixture contract in `frappe_api_contract/tests/fixtures/api` with the
+contract generated from the code on the branch the run targets. There is no baseline file to
+maintain: the comparison exports the app at that revision into a temporary directory and
+generates its contract there.
 
 The bench setup both bench jobs share is `.github/actions/setup-site/action.yml`.
 Actions are pinned to commits; Dependabot moves the pins and the Node tooling.
@@ -87,10 +98,15 @@ for JavaScript. Fix issues in your change; do not edit the configuration to sile
 ## Change checklist
 
 - Regenerate what your change affects and commit the result:
-  `generate-api-contract ... --frontend-folder <frontend>`.
+  `generate-api-contract ... --frontend-folder <frontend>`. No OpenAPI baseline file is
+  committed: the comparison generates the previous contract from the code at `--revision`.
 - Prove the committed declarations are current: the same command with `--check`, or
   `compare-api-contract --frontend-folder <frontend>` (its default baseline is the branch the
-  checkout tracks).
+  checkout tracks). This is the gate that fails CI.
+- Review the advisory API warnings:
+  `./scripts/compare-api-contract.sh --report`. Breaking changes are reported as warnings,
+  not enforced: accept them deliberately, or fix them. Each run writes its own `<run>.md`
+  under `api-contract/reports`; decide whether it belongs in the commit.
 - Keep the OpenAPI output deterministic: no timestamps, absolute paths or runtime ids.
 - Update the docs when a command, option, output or page behaviour changes.
 - Do not introduce Python dependencies; the app uses the framework and the standard library.
@@ -111,13 +127,13 @@ output (`public/dist`).
 
 ## Documentation map
 
-| Document | Purpose |
-| -------- | ------- |
-| [README.md](README.md) | Overview, installation, generation, comparison, tests. |
-| [docs/commands.md](docs/commands.md) | Command reference and exit codes. |
-| [docs/generation.md](docs/generation.md) | Discovery, OpenAPI shape, annotations, TypeScript. |
-| [docs/swagger.md](docs/swagger.md) | The `/swagger` page. |
-| [docs/ci.md](docs/ci.md) | Validation workflows. |
+| Document                                 | Purpose                                                |
+| ---------------------------------------- | ------------------------------------------------------ |
+| [README.md](README.md)                   | Overview, installation, generation, comparison, tests. |
+| [docs/commands.md](docs/commands.md)     | Command reference and exit codes.                      |
+| [docs/generation.md](docs/generation.md) | Discovery, OpenAPI shape, annotations, TypeScript.     |
+| [docs/swagger.md](docs/swagger.md)       | The `/swagger` page.                                   |
+| [docs/ci.md](docs/ci.md)                 | Validation workflows.                                  |
 
 ## Reporting
 

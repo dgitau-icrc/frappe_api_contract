@@ -19,6 +19,10 @@ concurrency:
 permissions:
   contents: read
 
+# How long the API change report stays downloadable. Override here, not in the steps.
+env:
+  API_CONTRACT_ARTIFACT_RETENTION_DAYS: 14
+
 # Every action is pinned to a commit, as in linter.yml. The bench setup, with
 # its bench release and Frappe branch, is .github/actions/setup-site.
 
@@ -51,6 +55,10 @@ jobs:
     steps:
       - name: Clone
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The API comparison exports the app from the branch the pull request targets to
+          # generate the baseline, so its history and remote branches must be there.
+          fetch-depth: 0
 
       - name: Find tests
         run: |
@@ -122,3 +130,29 @@ jobs:
             --api-folder frappe_api_contract/tests/fixtures/api \
             --frontend-folder /tmp/contract-frontend \
             --check
+
+      # Advisory: report how the fixture contract changed against the branch this run
+      # targets. The script is the one developers run; its warnings never fail the job.
+      # Only a comparison or report error does. --check above stays the gate.
+      - name: Compare the API contract
+        working-directory: /home/runner/frappe-bench
+        env:
+          API_CONTRACT_APP: frappe_api_contract
+          API_CONTRACT_API_FOLDER: frappe_api_contract/tests/fixtures/api
+          API_CONTRACT_REPOSITORY: ${{ github.workspace }}
+          API_CONTRACT_REVISION: origin/${{ github.base_ref || github.ref_name }}
+        # --report saves into api-contract/reports, inside the checkout (the repository whose
+        # history provides the baseline). The reports are committable files; CI uploads them
+        # as an artifact and never commits them.
+        run: apps/frappe_api_contract/scripts/compare-api-contract.sh --report
+
+      # The summary is written by the comparison itself into $GITHUB_STEP_SUMMARY;
+      # the full report stays downloadable even when a later step fails.
+      - name: Upload the API contract report
+        if: always() && hashFiles('api-contract/reports/**') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-contract-report
+          path: api-contract/reports
+          retention-days: ${{ env.API_CONTRACT_ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: ignore

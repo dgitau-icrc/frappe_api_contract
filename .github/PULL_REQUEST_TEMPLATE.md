@@ -8,7 +8,8 @@
 
 - [ ] `bench --site test_site run-tests --app frappe_api_contract --coverage`
 - [ ] `coverage run -m unittest discover -s frappe_api_contract/tests -t .`
-- [ ] The generated contract checked with `--check` or `compare-api-contract --revision HEAD`
+- [ ] The generated contract checked with `generate-api-contract … --check`
+- [ ] The advisory API change report reviewed, when the API changed
 - [ ] `/swagger` checked in a browser, when the page changed
 
 ## Checklist

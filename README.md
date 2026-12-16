@@ -59,13 +59,13 @@ Alternatively unpack a release from
 [oasdiff releases](https://github.com/oasdiff/oasdiff/releases) onto `PATH` or into
 `<bench>/.tools`, which both the host and the containers see.
 
-| Tool                 | Used for                    | Comes from                                                     |
-| -------------------- | --------------------------- | -------------------------------------------------------------- |
-| Frappe framework     | everything                  | the bench                                                      |
-| `openapi-typescript` | TypeScript declarations     | this app (`yarn install`)                                      |
-| `prettier`           | formatting the declarations | the frontend folder's own install                              |
+| Tool                 | Used for                    | Comes from                                                                                        |
+| -------------------- | --------------------------- | ------------------------------------------------------------------------------------------------- |
+| Frappe framework     | everything                  | the bench                                                                                         |
+| `openapi-typescript` | TypeScript declarations     | this app (`yarn install`)                                                                         |
+| `prettier`           | formatting the declarations | the frontend folder's own install                                                                 |
 | `oasdiff`            | breaking-change detection   | automatic into `<bench>/.tools`, pinned in `pyproject.toml`; or `--oasdiff PATH` / `$OASDIFF_BIN` |
-| Swagger UI assets    | the `/swagger` page         | `yarn build:swagger` (falls back to the pinned CDN)            |
+| Swagger UI assets    | the `/swagger` page         | `yarn build:swagger` (falls back to the pinned CDN)                                               |
 
 ## Contract generation
 
@@ -112,66 +112,85 @@ inside the app's Python package.
 ## Contract comparison
 
 ```bash
-bench compare-api-contract --app <app> --api-folder <folder> [--frontend-folder <path>] [--revision <git-ref>]
+bench compare-api-contract --app <app> --api-folder <folder> \
+  [--report | --report-dir api-contract/reports]
 ```
 
-It reads the app from git at `--revision`, generates both contracts in a temporary directory
-and runs `oasdiff breaking` for the baseline. Without `--revision` the baseline is the branch
-the checkout tracks, on whichever remote it tracks (`upstream/develop`, `origin/main`, …), then
-the current branch of the first remote, then `HEAD`:
+It generates the contract from the code at `--revision`, generates the one from the working
+tree, and lists the **warnings** between them. Nothing is read from a committed JSON: the
+baseline is what the code at that revision produces. Only errors and warnings are reported —
+informational changes stay in the detailed oasdiff changelog — and a renamed field is one
+warning, not a removal plus an addition. A dropped name and an added one on the same endpoint
+are paired when they differ by a couple of characters or one continues the other, so
+`image` → `imagesssk` counts as a rename.
 
-| Question                                | How                                                                                                                 |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Did the API break?                      | `oasdiff breaking` comparing `--revision` with the working tree (`--fail-on ERR` or `WARN`).                        |
-| Are the committed declarations current? | With `--frontend-folder`: regenerate from the code into a temporary directory and compare with the committed files. |
+**The comparison is advisory.** oasdiff is never given `--fail-on`, so breaking (`ERR`) and
+potentially breaking (`WARN`) changes are reported as warnings and the command exits `0`.
+Review them and decide; they do not block CI. A run without warnings is not proof that the
+API is backward compatible.
 
-Both checks fail the command with exit `1`. Nothing is written or committed.
+| Question                                | How                                                                                                                                                                                                                     |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which warnings does the API raise?      | `oasdiff changelog`, `oasdiff breaking` and `oasdiff diff`, as short warning reports.                                                                                                                                   |
+| What is the baseline?                   | The specification generated from the code at `--revision`; a newly added API folder is compared against an empty contract.                                                                                              |
+| Are the committed declarations current? | With `--frontend-folder`: regenerate from the code into a temporary directory and compare with the committed files. That check, like `generate-api-contract --check`, still exits `1` — it is the synchronization gate. |
+
+Without `--revision` the baseline is the branch the checkout tracks (`upstream/develop`,
+`origin/main`, …), then the current branch of the first remote, then `HEAD`. A missing
+`remote/branch` is fetched first, so a pull request can compare against its target branch.
 
 ```text
-ERR new-required-request-parameter status /api/method/ucm.api.items.list_items
-Breaking API changes detected against 'upstream/develop' (oasdiff --fail-on ERR).
-[PASS] TypeScript declarations are up to date: apps/ucm/prot/src/types/api (14 file(s))
+API warnings against 'upstream/develop' (a1b2c3d4e5f6)
+  3 warnings (2 breaking, 1 potential) — advisory only, they never fail this command.
+  Advisory: review the warnings; the comparison does not block CI.
+  Report: api-contract/reports/2026-12-16T053907Z-origin-develop-a1b2c3d4e5f6.md
 ```
 
-### What `--fail-on` does
+### Reports
 
-`--fail-on` is passed straight to `oasdiff breaking` and chooses the levels that fail the
-command. oasdiff grades each change: `ERR` is a definite break, `WARN` is a break it cannot
-confirm from the specification alone, and `INFO` is not breaking. `oasdiff breaking` reports
-`ERR` and `WARN`, so those are the two accepted values here.
-
-| Value | Fails (exit `1`) on | Typical use |
-| ----- | ------------------- | ----------- |
-| `ERR` (default) | `ERR` changes: removed endpoints, newly required parameters, removed response properties, incompatible types. | The CI gate. |
-| `WARN` | `ERR` and `WARN` changes: everything above, plus changes oasdiff cannot confirm. | A stricter gate. |
-
-A definite `ERR` change exits `1` even when `--fail-on` is omitted, because `ERR` is the
-default. With `ERR`, a report that contains only `WARN` lines is printed and the command exits
-`0`; pass `WARN` to make that report fail too. The line after the report names the level used:
-
-```text
-Breaking API changes detected against 'upstream/develop' (oasdiff --fail-on ERR).
-```
-
-In CI the exit code is the gate:
-
-```yaml
-- name: No breaking API change
-  run: |
-    bench compare-api-contract \
-      --app ucm --api-folder ucm/api \
-      --revision origin/${{ github.base_ref }} \
-      --fail-on ERR
-```
-
-`--fail-on` accepts `ERR` and `WARN` only; any other value is a usage error (exit `2`).
-
-In CI the checkout is detached, so name the target branch; locally the default is the branch
-the checkout tracks:
+Nothing is written unless a report is asked for, and only when there are warnings:
 
 ```bash
-bench compare-api-contract --app ucm --api-folder ucm/api --revision upstream/develop
+bench compare-api-contract ... --report              # one .md file per run, under api-contract/reports
+bench compare-api-contract ... --report-dir api-contract/reports
 ```
+
+`--report` creates one Markdown file for this run, named after its time and base revision
+(`api-contract/reports/2026-12-16T053907Z-origin-develop-a1b2c3d4e5f6.md`), inside the
+selected application's repository. A run without warnings saves nothing. `--report-dir DIR`
+writes `<run>.md` into that folder, or at the exact `.md` path passed.
+
+| File | Content |
+| ---- | ------- |
+| `<time>-<revision>-<commit>.md` | The warnings: context, the count, and one line per warning tagged `breaking` or `potential`, with oasdiff's explanation. |
+
+Each finding is shown as a warning with a `breaking` (oasdiff `ERR`) or `potential`
+(`WARN`) tag. The file is an ordinary Markdown file inside the application's repository:
+commit it if the project keeps it, ignore it if it does not. Nothing is added to git
+automatically.
+
+### The script
+
+`scripts/compare-api-contract.sh` is what developers and CI run; it forwards to the command.
+
+```bash
+./scripts/compare-api-contract.sh --report                          # one .md file per run, committable
+./scripts/compare-api-contract.sh --report-dir api-contract/reports
+./scripts/compare-api-contract.sh --revision origin/develop --report
+```
+
+Every option has an `API_CONTRACT_*` environment variable (`API_CONTRACT_REPORT`,
+`API_CONTRACT_REPORT_DIR`, `API_CONTRACT_REVISION`, …); `--help` lists them. Settings:
+application, API folder, base revision, report location, whether reports are saved, and the
+GitHub Actions summary file (`$GITHUB_STEP_SUMMARY` by default).
+
+A failed comparison — unavailable revision, code that cannot be generated, missing oasdiff,
+failed report publication — still exits `2`. Only the outcome "the comparison ran and found
+warnings" is advisory.
+
+In CI the comparison follows the `--check` gate, saves each run as
+`api-contract/reports/<run>.md` with `--report`, appends the summary to the run and uploads
+`api-contract/reports` as the `api-contract-report` artifact; see [docs/ci.md](docs/ci.md).
 
 The command installs `oasdiff` into `<bench>/.tools` from the release pinned in
 `pyproject.toml` (`[tool.frappe-api-contract]`) when it is not already available, then runs
@@ -209,8 +228,8 @@ coverage report                                                       # fails be
 
 The suite is database-free. It covers discovery and both scopes, DocType controller methods,
 annotations and examples, OpenAPI structure and validation, TypeScript generation and
-validation, both commands (including the frontend check in `compare`), check mode, `oasdiff`,
-and the `/swagger` context.
+validation, both commands (including the frontend check in `compare`), check mode, `oasdiff`
+and its reports, and the `/swagger` context.
 
 CI runs it twice: the full bench in `.github/workflows/ci.yml` (with a fixture contract
 through both commands) and the standalone suite in `.github/workflows/unit.yml`, beside a
@@ -224,7 +243,7 @@ lists every workflow.
 | [docs/commands.md](docs/commands.md)     | Every option, output rule, paths, examples, exit codes, both commands.                       |
 | [docs/generation.md](docs/generation.md) | Discovery rules, DocType methods, OpenAPI shape, annotations, TypeScript layout, check mode. |
 | [docs/swagger.md](docs/swagger.md)       | The `/swagger` page: navigation, filters, Try it out, troubleshooting.                       |
-| [docs/ci.md](docs/ci.md)                 | Pull-request and integration workflows.                                                      |
+| [docs/ci.md](docs/ci.md)                 | The `--check` gate, the advisory API change report, the summary and the artifact.            |
 | [CONTRIBUTING.md](CONTRIBUTING.md)       | Local setup, tests, linting, how to propose a change.                                        |
 | [SECURITY.md](SECURITY.md)               | Supported versions and how to report a vulnerability.                                        |
 | [SUPPORT.md](SUPPORT.md)                 | Where to ask questions and what to include.                                                  |

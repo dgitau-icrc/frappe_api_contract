@@ -2,20 +2,26 @@
 
 # Validating contracts in CI
 
-Two checks, run on every pull request:
+Two checks, with different jobs:
 
-| Question | Command |
-| -------- | ------- |
-| Did the API break? Are the committed declarations current? | `compare-api-contract --frontend-folder …` |
-| Does the frontend still compile? | the frontend's own `tsc --noEmit` |
+| Question                                | Command                                                            | Fails CI?                                                           |
+| --------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| Are the committed declarations current? | `generate-api-contract … --check`                                  | **Yes**, exit `1`: this is the synchronization gate.                |
+| Which warnings does the API raise?      | `compare-api-contract` (through `scripts/compare-api-contract.sh`) | **No**: warnings are advisory. A failed comparison still exits `2`. |
 
-`compare-api-contract` needs no site and no database: it reads the code and git history,
-writes only to temporary directories, and fails (exit `1`) on a breaking change or stale
-declarations. `generate-api-contract --check` is the declarations-only equivalent. Neither
-command needs the app installed on a site.
+The baseline is generated from the code at the pull request's target branch: the command
+exports the application at `--revision` into a temporary directory, generates its contract
+there, and compares it with the contract generated from the working tree. Nothing is read
+from a committed JSON, so there is no baseline file to keep in sync.
 
-`oasdiff` needs no step: when the command cannot find it, it installs the release pinned in the
-app's `pyproject.toml` into `<bench>/.tools` and verifies the download against the pinned
+`compare-api-contract` needs no site and no database: it reads the code and git history and
+writes reports only when `--report` or `--report-dir` asks for them. Only errors and
+warnings are reported (a rename counts as one warning), and oasdiff is never given
+`--fail-on`, so `ERR` and `WARN` changes never fail the step. A succeeded comparison is not
+proof of backward compatibility; it says what changed.
+
+`oasdiff` needs no step: when the command cannot find it, it installs the release pinned in
+the app's `pyproject.toml` into `<bench>/.tools` and verifies the download against the pinned
 checksums. A job that must not reach GitHub installs the binary itself and points at it:
 
 ```yaml
@@ -24,21 +30,31 @@ checksums. A job that must not reach GitHub installs the binary itself and point
     curl -sSfL https://raw.githubusercontent.com/oasdiff/oasdiff/main/install.sh \
       | sh -s -- -b /usr/local/bin v1.45.0
     oasdiff --version
-
-- name: No breaking change, declarations current
-  env:
-    OASDIFF_BIN: /usr/local/bin/oasdiff
-    OASDIFF_AUTO_INSTALL: "0"
-  run: bench compare-api-contract --app ucm --api-folder ucm/api --revision origin/${{ github.base_ref }}
 ```
 
 Outside `PATH`, pass `--oasdiff /path/to/oasdiff` or set `OASDIFF_BIN`; the command also
 checks `$GOBIN`, `<bench>/.tools`, `~/go/bin` and `~/.local/bin`. It runs `oasdiff --version`
-before comparing, so a broken binary fails the step with install guidance instead of a diff.
-Set `OASDIFF_AUTO_INSTALL=0` when the job must not download anything.
+before comparing, so a broken binary fails the step instead of producing a report.
+`OASDIFF_AUTO_INSTALL=0` forbids the download.
 
 The baseline defaults to the branch the checkout tracks, which on a pull request is the pull
-request's own head, so name the target branch explicitly (`--revision origin/<base>`).
+request's own head, so name the target branch explicitly. A missing `origin/<base>` is
+fetched by the command itself; `fetch-depth: 0` keeps the history available.
+
+## What the run publishes
+
+- The report file of the run, only when there are warnings and the step asks for it with
+  `--report` (one `<run>.md` per run under `api-contract/reports`) or `--report-dir DIR`.
+  Nothing is written otherwise.
+- `$GITHUB_STEP_SUMMARY`: base revision, result, the warning counts and the warnings,
+  written by the comparison.
+- The `api-contract-report` artifact: every run's Markdown report under
+  `api-contract/reports`. It is uploaded even when a later step fails, as long as a report
+  was generated.
+
+The report files are ordinary files inside the checkout, so a project may commit them; CI
+never does. No pull request comment is posted: the summary and the artifact are the initial
+implementation, and the report files are plain enough for a later comment integration.
 
 ## Pull-request workflow
 
@@ -54,6 +70,9 @@ on:
 concurrency:
   group: api-contract-${{ github.event.number }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 env:
   APP: ucm
@@ -120,16 +139,36 @@ jobs:
         working-directory: ../ucm_frontend
         run: pnpm install --frozen-lockfile
 
-      # oasdiff needs no step: it is installed into <bench>/.tools on first use
-      - name: No breaking change, declarations current
+      # The gate: the committed declarations must be what the code produces.
+      - name: Declarations are current
         working-directory: ~/frappe-bench
         run: |
-          bench compare-api-contract \
+          bench generate-api-contract \
             --app ${{ env.APP }} \
             --api-folder ${{ env.API_FOLDER }} \
             --frontend-folder ${{ env.FRONTEND_FOLDER }} \
-            --revision origin/${{ github.base_ref }} \
-            --fail-on ERR
+            --check
+
+      # Advisory: report what changed. Findings never fail this step.
+      - name: Compare the API contract
+        working-directory: ~/frappe-bench
+        env:
+          API_CONTRACT_APP: ${{ env.APP }}
+          API_CONTRACT_API_FOLDER: ${{ env.API_FOLDER }}
+          API_CONTRACT_REPOSITORY: ${{ github.workspace }}/apps/${{ env.APP }}
+          API_CONTRACT_REVISION: origin/${{ github.base_ref }}
+        # --report saves into api-contract/reports inside the checkout; the reports are
+        # committable files, and CI uploads rather than commits them.
+        run: apps/frappe_api_contract/scripts/compare-api-contract.sh --report
+
+      - name: Upload the API contract report
+        if: always() && hashFiles('api-contract/reports/**') != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: api-contract-report
+          path: api-contract/reports
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Frontend type check
         working-directory: ../ucm_frontend
@@ -140,19 +179,16 @@ Notes:
 
 - `--api-folder` is relative to the backend app root (`apps/ucm/`), so `ucm/api`. The
   frontend folder is absolute because it lives outside that app.
-- The frontend dependencies are installed before the check: the declarations are regenerated
-  with the frontend's own prettier and compared, so the result matches its hooks exactly.
-- `--revision origin/<base>` needs a full checkout (`fetch-depth: 0`); fetch the target
-  branch first if the clone is shallow. The baseline is always the git revision, never an
-  artifact produced earlier in the job.
+- `API_CONTRACT_REPOSITORY` is the pull request checkout: it holds the history the baseline
+  is exported from. Without it the bench copy of the app is used, which may not have the
+  target branch.
+- The comparison never fails on findings; the `--check` step above is the gate. An
+  unavailable revision, a code base that cannot be generated or a failed report exits `2`
+  and does fail the step.
 - `frappe_api_contract` is not installed on the site: the commands read the app from the bench
   and need neither the site nor its database. Install it on a site only to serve `/swagger`.
-- `oasdiff` is installed into `<bench>/.tools` and checksum-verified on the first
-  `compare-api-contract`; a job without network access installs it itself and sets
-  `OASDIFF_BIN`, with `OASDIFF_AUTO_INSTALL=0` to be explicit.
-- CI never regenerates and commits: when the contract changes, a developer regenerates,
-  commits the declarations and says so in the pull request.
-
+- CI never commits: the baseline is generated in a temporary directory, and when the contract
+  changes a developer regenerates the declarations and says so in the pull request.
 
 ## Integration workflow
 
@@ -171,6 +207,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Build the development image
         run: |
@@ -189,25 +227,57 @@ jobs:
           podman run --rm --network host -v "$PWD:/workspace:z" \
             -w /workspace/development frappe-devcontainer ./create-site.sh
 
-      - name: No breaking change, declarations current
+      - name: Declarations are current
         run: |
           podman run --rm --network host -v "$PWD:/workspace:z" \
             -w /workspace/development/frappe-bench frappe-devcontainer \
-            bench compare-api-contract \
-              --app ucm \
-              --api-folder ucm/api \
-              --frontend-folder frontend \
-              --fail-on ERR
+            bench generate-api-contract \
+              --app ucm --api-folder ucm/api \
+              --frontend-folder frontend --check
+
+      - name: Compare the API contract
+        run: |
+          podman run --rm --network host -v "$PWD:/workspace:z" \
+            -w /workspace/development/frappe-bench \
+            -e API_CONTRACT_REVISION="origin/${{ github.base_ref }}" \
+            -e API_CONTRACT_REPORT_DIR=/workspace/development/api-contract/reports \
+            frappe-devcontainer \
+            apps/frappe_api_contract/scripts/compare-api-contract.sh \
+              --app ucm --api-folder ucm/api --frontend-folder frontend
+
+      - name: Upload the API contract report
+        if: always() && hashFiles('development/api-contract/reports/**') != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: api-contract-report
+          path: development/api-contract/reports
+          retention-days: 14
+          if-no-files-found: ignore
 ```
 
 Inside the container the app root is `apps/ucm/`, so `ucm/api` and `frontend` resolve there
 without long paths. `create-site.sh` installs the apps listed in `development/apps.json`.
 
+The reference workflow of this repository, `.github/workflows/ci.yml`, runs the same script
+against the fixture API: `--check` first, then the advisory comparison, the summary and the
+`api-contract-report` artifact.
+
 ## Rules
 
-- CI validates, never regenerates: no `generate-api-contract` without `--check`, no commits,
-  no pushes.
-- Compare against a git revision, never against an artifact from the same job.
-- A failing `--fail-on ERR` is a real break. If it is intentional, regenerate, commit the
-  declarations and explain it in the pull request (`oasdiff` supports `--err-ignore` for an
-  accepted change).
+- `generate-api-contract --check` is the synchronization gate: it fails the run when the
+  committed declarations are out of date.
+- The oasdiff comparison is advisory. Never add `--fail-on`, `--fail-on-diff` or a wrapper
+  that turns a finding into a non-zero exit.
+- Reports are saved only when `--report` or `--report-dir` is passed and there are warnings.
+  `--report` creates one `<run>.md` per run under `api-contract/reports`; the file is an
+  ordinary file inside the application's repository, so a project may commit it. CI uploads
+  the directory as an artifact and never commits.
+- Compare against the contract generated from the code at a git revision, never against an
+  artifact from the same job.
+- Genuine failures are not hidden: an unavailable revision, a code base that cannot be
+  generated, a missing oasdiff or a report that cannot be written fails the step.
+- CI never commits: no commits, no pushes, no branches checked out; the baseline lives in a
+  temporary directory.
+- To accept a reported change, update the declarations in the same pull request and explain
+  the change to reviewers. Exclusions belong in oasdiff's own configuration
+  (`--err-ignore`), never in a failing threshold.

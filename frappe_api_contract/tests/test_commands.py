@@ -287,7 +287,8 @@ class CommandTest(unittest.TestCase):
 		)
 
 		self.assertEqual(result.exit_code, 0, result.output)
-		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+		self.assertIn("API warnings against 'HEAD'", result.output)
+		self.assertIn("0 warnings (0 breaking, 0 potential)", result.output)
 
 	@unittest.skipUnless(GIT, "git is not installed")
 	def test_compare_defaults_to_the_tracked_remote_branch(self) -> None:
@@ -307,7 +308,7 @@ class CommandTest(unittest.TestCase):
 
 		self.assertEqual(result.exit_code, 0, result.output)
 		self.assertIn("Baseline revision: upstream/develop", result.output)
-		self.assertIn("No breaking API changes against 'upstream/develop'", result.output)
+		self.assertIn("API warnings against 'upstream/develop'", result.output)
 
 	@unittest.skipUnless(GIT, "git is not installed")
 	def test_compare_keeps_an_explicit_revision_over_the_tracked_branch(self) -> None:
@@ -326,7 +327,7 @@ class CommandTest(unittest.TestCase):
 		)
 
 		self.assertEqual(result.exit_code, 0, result.output)
-		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+		self.assertIn("API warnings against 'HEAD'", result.output)
 
 	@unittest.skipUnless(GIT, "git is not installed")
 	def test_compare_unknown_app_is_a_command_error(self) -> None:
@@ -357,7 +358,7 @@ class CommandTest(unittest.TestCase):
 			result = self.invoke_compare(app=self.package.app, api_folder=self.package.api_folder)
 
 		self.assertEqual(result.exit_code, 0, result.output)
-		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+		self.assertIn("API warnings against 'HEAD'", result.output)
 		install.assert_called_once()
 
 	@unittest.skipUnless(GIT, "git is not installed")
@@ -414,7 +415,7 @@ class CommandTest(unittest.TestCase):
 		self.assertIn("exited with 4", result.output)
 
 	@unittest.skipUnless(GIT, "git is not installed")
-	def test_compare_reports_a_breaking_change_against_git_head(self) -> None:
+	def test_compare_reports_a_breaking_change_without_failing(self) -> None:
 		self.commit()
 		(self.package.api_folder / "sample.py").write_text(BREAKING_SAMPLE, encoding="utf-8")
 		sys.modules.pop("demo_app.api.sample", None)
@@ -426,35 +427,18 @@ class CommandTest(unittest.TestCase):
 			oasdiff=binary,
 		)
 
-		self.assertEqual(result.exit_code, 1, result.output)
-		self.assertIn("new-required-request-parameter status", result.output)
-		self.assertIn("Breaking API changes detected against 'HEAD'", result.output)
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("warnings (", result.output)
+		self.assertNotIn("0 warnings (", result.output)
+		self.assertIn("advisory only, they never fail this command", result.output)
 
 	@unittest.skipUnless(GIT, "git is not installed")
-	def test_compare_fails_with_an_explicit_fail_on_err(self) -> None:
-		self.commit()
-		(self.package.api_folder / "sample.py").write_text(BREAKING_SAMPLE, encoding="utf-8")
-		sys.modules.pop("demo_app.api.sample", None)
-		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
-
-		result = self.invoke_compare(
-			app=self.package.app,
-			api_folder=self.package.api_folder,
-			oasdiff=binary,
-			fail_on="ERR",
-		)
-
-		self.assertEqual(result.exit_code, 1, result.output)
-		self.assertIn("new-required-request-parameter status", result.output)
-		self.assertIn("oasdiff --fail-on ERR", result.output)
-
-	@unittest.skipUnless(GIT, "git is not installed")
-	def test_compare_passes_fail_on_to_oasdiff(self) -> None:
+	def test_compare_never_passes_fail_on(self) -> None:
 		self.commit()
 		record = Path(self._temporary.name) / "arguments.txt"
 		recorder = Path(self._temporary.name) / "recording-oasdiff"
 		recorder.write_text(
-			f'#!/bin/sh\nprintf "%s\\n" "$@" > "{record}"\nexit 0\n',
+			f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{record}"\necho "[]"\n',
 			encoding="utf-8",
 		)
 		recorder.chmod(0o755)
@@ -463,24 +447,236 @@ class CommandTest(unittest.TestCase):
 			app=self.package.app,
 			api_folder=self.package.api_folder,
 			oasdiff=recorder,
-			fail_on="WARN",
 		)
 
 		self.assertEqual(result.exit_code, 0, result.output)
 		arguments = record.read_text(encoding="utf-8").splitlines()
-		self.assertIn("breaking", arguments)
-		self.assertEqual(arguments[arguments.index("--fail-on") + 1], "WARN")
-		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+		self.assertIn("changelog", arguments)
+		self.assertNotIn("--fail-on", arguments)
+		self.assertNotIn("--fail-on-diff", arguments)
 
-	def test_compare_rejects_an_unknown_fail_on_level(self) -> None:
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_reports_are_written_to_the_report_directory(self) -> None:
+		self.commit()
+		(self.package.api_folder / "sample.py").write_text(BREAKING_SAMPLE, encoding="utf-8")
+		sys.modules.pop("demo_app.api.sample", None)
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
 		result = self.invoke_compare(
 			app=self.package.app,
 			api_folder=self.package.api_folder,
-			fail_on="INFO",
+			oasdiff=binary,
+			report_dir="api-contract/reports",
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		directory = self.package.root / "api-contract" / "reports"
+		files = sorted(directory.glob("*.md"))
+		self.assertEqual(len(files), 1)
+		self.assertIn("-HEAD-", files[0].name)
+
+		report = files[0].read_text(encoding="utf-8")
+		self.assertIn("# API Warnings", report)
+		self.assertIn("warnings (", report)
+		self.assertIn("- **breaking**", report)
+		self.assertIn("status", report)
+		self.assertIn("advisory", report)
+		self.assertIn("Report:", result.output)
+		self.assertIn(files[0].name, result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_reports_are_not_written_without_a_report_directory(self) -> None:
+		self.commit()
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertFalse((self.package.root / "api-contract").exists())
+		self.assertNotIn("Report:", result.output)
+		self.assertIn("No report saved", result.output)
+		self.assertIn("--report", result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_the_default_report_is_not_saved_when_there_are_no_warnings(self) -> None:
+		self.commit()
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+			report=True,
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertFalse((self.package.root / "api-contract").exists())
+		self.assertIn("No warnings: no report saved.", result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_the_default_report_folder_is_new_for_each_run_with_warnings(self) -> None:
+		self.commit()
+		(self.package.api_folder / "sample.py").write_text(BREAKING_SAMPLE, encoding="utf-8")
+		sys.modules.pop("demo_app.api.sample", None)
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		first = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+			report=True,
+		)
+		second = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+			report=True,
+		)
+
+		self.assertEqual(first.exit_code, 0, first.output)
+		self.assertEqual(second.exit_code, 0, second.output)
+		parent = self.package.root / "api-contract" / "reports"
+		reports_written = sorted(parent.glob("*.md"))
+		self.assertEqual(len(reports_written), 2)
+		for path in reports_written:
+			self.assertIn("-HEAD-", path.name)
+			self.assertIn("# API Warnings", path.read_text(encoding="utf-8"))
+		self.assertIn("api-contract/reports/", first.output)
+		self.assertNotEqual(reports_written[0].name, reports_written[1].name)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_an_explicit_report_directory_wins_over_the_default(self) -> None:
+		self.commit()
+		(self.package.api_folder / "sample.py").write_text(BREAKING_SAMPLE, encoding="utf-8")
+		sys.modules.pop("demo_app.api.sample", None)
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+			report=True,
+			report_dir="custom-reports",
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		files = list((self.package.root / "custom-reports").glob("*.md"))
+		self.assertEqual(len(files), 1)
+		self.assertFalse((self.package.root / "api-contract" / "reports").exists())
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_an_explicit_markdown_file_is_written_as_given(self) -> None:
+		self.commit()
+		(self.package.api_folder / "sample.py").write_text(BREAKING_SAMPLE, encoding="utf-8")
+		sys.modules.pop("demo_app.api.sample", None)
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+			report_dir="reports/custom.md",
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		path = self.package.root / "reports" / "custom.md"
+		self.assertTrue(path.is_file())
+		self.assertIn("# API Warnings", path.read_text(encoding="utf-8"))
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_a_new_api_folder_is_compared_with_an_empty_baseline(self) -> None:
+		self.commit()
+		extra = self.package.package / "extra_api"
+		extra.mkdir()
+		(extra / "__init__.py").write_text("", encoding="utf-8")
+		(extra / "tools.py").write_text(SAMPLE, encoding="utf-8")
+		sys.modules.pop("demo_app.extra_api.tools", None)
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder="demo_app/extra_api",
+			oasdiff=binary,
+			report_dir="api-contract/reports",
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("does not exist at", result.output)
+		self.assertIn("baseline is empty", result.output)
+		self.assertIn("No warnings: no report saved.", result.output)
+		self.assertFalse((self.package.root / "api-contract").exists())
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_the_summary_file_receives_the_markdown(self) -> None:
+		self.commit()
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+			summary_file="step-summary.md",
+		)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		summary = (self.package.root / "step-summary.md").read_text(encoding="utf-8")
+		self.assertIn("# API Warnings", summary)
+		self.assertIn("Completed — no warnings", summary)
+		self.assertIn("Summary appended to", result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_the_github_step_summary_is_used_by_default(self) -> None:
+		self.commit()
+		summary = Path(self._temporary.name) / "github-step-summary.md"
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+
+		with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}):
+			result = self.invoke_compare(
+				app=self.package.app,
+				api_folder=self.package.api_folder,
+				oasdiff=binary,
+			)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("# API Warnings", summary.read_text(encoding="utf-8"))
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_a_repository_that_is_not_a_checkout_is_rejected(self) -> None:
+		self.commit()
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+		outside = Path(self._temporary.name) / "outside"
+		outside.mkdir()
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+			repository=outside,
 		)
 
 		self.assertEqual(result.exit_code, 2, result.output)
-		self.assertIn("Invalid value", result.output)
+		self.assertIn("not inside a git repository", result.output)
+
+	@unittest.skipUnless(GIT, "git is not installed")
+	def test_a_repository_that_is_not_a_directory_is_rejected(self) -> None:
+		self.commit()
+		binary = install_fake_oasdiff(Path(self._temporary.name) / "bin")
+		file = Path(self._temporary.name) / "not-a-directory"
+		file.write_text("", encoding="utf-8")
+
+		result = self.invoke_compare(
+			app=self.package.app,
+			api_folder=self.package.api_folder,
+			oasdiff=binary,
+			repository=file,
+		)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("--repository is not a directory", result.output)
 
 	def test_unknown_app_is_a_command_error(self) -> None:
 		result = self.invoke(app="missing_app", api_folder=self.package.api_folder)
@@ -502,7 +698,7 @@ class CommandTest(unittest.TestCase):
 		)
 
 		self.assertEqual(result.exit_code, 0, result.output)
-		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+		self.assertIn("API warnings against 'HEAD'", result.output)
 
 	@unittest.skipUnless(GIT, "git is not installed")
 	def test_compare_validates_the_frontend_declarations(self) -> None:
@@ -529,7 +725,7 @@ class CommandTest(unittest.TestCase):
 			)
 
 		self.assertEqual(result.exit_code, 0, result.output)
-		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+		self.assertIn("API warnings against 'HEAD'", result.output)
 		self.assertIn("[PASS] TypeScript declarations are up to date", result.output)
 
 	@unittest.skipUnless(GIT, "git is not installed")
@@ -560,7 +756,7 @@ class CommandTest(unittest.TestCase):
 			)
 
 		self.assertEqual(result.exit_code, 1, result.output)
-		self.assertIn("No breaking API changes against 'HEAD'", result.output)
+		self.assertIn("API warnings against 'HEAD'", result.output)
 		self.assertIn("[FAIL] TypeScript declarations are outdated", result.output)
 
 	@unittest.skipUnless(GIT, "git is not installed")

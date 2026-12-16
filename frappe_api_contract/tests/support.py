@@ -52,9 +52,140 @@ if __name__ == "__main__":
 
 
 FAKE_OASDIFF_SOURCE = '''#!/usr/bin/env python3
-"""Stand-in for the oasdiff CLI used by the test suite."""
+"""Stand-in for the oasdiff CLI used by the test suite.
+
+Like the real CLI without --fail-on: it reports changes and exits 0. Only an execution
+error, such as an unreadable specification or an unknown format, exits non-zero.
+"""
 import json
 import sys
+
+
+def write(text):
+	sys.stdout.write(text)
+	if not text.endswith("\\n"):
+		sys.stdout.write("\\n")
+	return 0
+
+
+def fail(message, code=1):
+	print("Error: " + message, file=sys.stderr)
+	return code
+
+
+def parse(argv):
+	command = None
+	output_format = "text"
+	paths = []
+	index = 0
+	while index < len(argv):
+		argument = argv[index]
+		if argument in ("-f", "--format"):
+			output_format = argv[index + 1]
+			index += 2
+			continue
+		if argument in ("--fail-on", "-o", "--fail-on-diff"):
+			return "failing", output_format, paths
+		if argument.startswith("-"):
+			index += 1
+			continue
+		if command is None:
+			command = argument
+		else:
+			paths.append(argument)
+		index += 1
+	return command, output_format, paths
+
+
+def load(path):
+	with open(path, encoding="utf-8") as handle:
+		return json.load(handle)
+
+
+def change(identifier, text, level, method, operation, path):
+	return {
+		"id": identifier,
+		"text": text,
+		"level": level,
+		"operation": method.upper(),
+		"operationId": operation.get("operationId", ""),
+		"path": path,
+		"section": "paths",
+	}
+
+
+def changes(base, current):
+	found = []
+	base_paths = base.get("paths", {})
+	current_paths = current.get("paths", {})
+	for path, item in base_paths.items():
+		if path not in current_paths:
+			method, operation = next(iter(item.items()), ("", {}))
+			found.append(
+				change(
+					"api-path-removed-without-deprecation",
+					"API path removed without deprecation",
+					3,
+					method,
+					operation,
+					path,
+				)
+			)
+			continue
+		for method, operation in item.items():
+			if method not in current_paths[path]:
+				found.append(
+					change("api-operation-removed", "operation removed", 3, method, operation, path)
+				)
+				continue
+			before = {item["name"] for item in operation.get("parameters", []) if item.get("required")}
+			for parameter in current_paths[path][method].get("parameters", []):
+				if parameter.get("required") and parameter["name"] not in before:
+					found.append(
+						change(
+							"new-required-request-parameter",
+							"added the new required `query` request parameter `" + parameter["name"] + "`",
+							3,
+							method,
+							operation,
+							path,
+						)
+					)
+	for path, item in current_paths.items():
+		if path not in base_paths:
+			method, operation = next(iter(item.items()), ("", {}))
+			found.append(change("endpoint-added", "endpoint added", 1, method, operation, path))
+	return found
+
+
+def markdown(title, found):
+	lines = ["# " + title, ""]
+	for item in found:
+		lines.append("* " + item["path"] + ": " + item["text"])
+	return "\\n".join(lines) + "\\n"
+
+
+def page(title, found):
+	rows = "".join(
+		"<p>" + item["path"] + ": " + item["text"] + "</p>" for item in found
+	)
+	return "<!DOCTYPE html><html><body><h1>" + title + "</h1>" + rows + "</body></html>\\n"
+
+
+def diff_report(base, current):
+	added = [path for path in current.get("paths", {}) if path not in base.get("paths", {})]
+	deleted = [path for path in base.get("paths", {}) if path not in current.get("paths", {})]
+	return {"paths": {"added": added, "deleted": deleted}}
+
+
+def diff_page(base, current):
+	document = diff_report(base, current)
+	parts = []
+	if document["paths"]["added"]:
+		parts.append("<h3>New Endpoints</h3>" + "".join("<p>" + path + "</p>" for path in document["paths"]["added"]))
+	if document["paths"]["deleted"]:
+		parts.append("<h3>Deleted Endpoints</h3>" + "".join("<p>" + path + "</p>" for path in document["paths"]["deleted"]))
+	return "".join(parts) or "<p>No changes</p>"
 
 
 def main(argv):
@@ -62,44 +193,37 @@ def main(argv):
 		print("oasdiff version 0.0.0-fake")
 		return 0
 
-	arguments = []
-	index = 0
-	while index < len(argv):
-		if argv[index] == "--fail-on":
-			index += 2
-			continue
-		arguments.append(argv[index])
-		index += 1
+	command, output_format, paths = parse(argv)
+	if command == "failing":
+		return fail("--fail-on is not part of the advisory comparison")
+	if command not in ("changelog", "breaking", "diff"):
+		return fail("unknown command " + str(command))
+	if len(paths) != 2:
+		return fail("two specifications are required")
+	if output_format not in ("html", "json", "markdown"):
+		return fail("unsupported format " + output_format, 2)
 
-	if arguments and arguments[0] == "breaking":
-		arguments = arguments[1:]
+	try:
+		base = load(paths[0])
+		current = load(paths[1])
+	except (OSError, ValueError) as exc:
+		return fail("failed to load the specifications: " + str(exc))
 
-	with open(arguments[0], encoding="utf-8") as handle:
-		baseline = json.load(handle)
-	with open(arguments[1], encoding="utf-8") as handle:
-		revision = json.load(handle)
+	if command == "diff":
+		if output_format == "json":
+			return write(json.dumps(diff_report(base, current)))
+		if output_format == "html":
+			return write(diff_page(base, current))
+		return write("# Specification diff\\n\\nNo changes\\n")
 
-	changes = []
-	for path, item in baseline.get("paths", {}).items():
-		if path not in revision.get("paths", {}):
-			changes.append("endpoint-removed " + path)
-			continue
-		for method, operation in item.items():
-			if method not in revision["paths"][path]:
-				changes.append("endpoint-removed " + method.upper() + " " + path)
-				continue
-			before = {item["name"] for item in operation.get("parameters", []) if item["required"]}
-			for parameter in revision["paths"][path][method].get("parameters", []):
-				if parameter["required"] and parameter["name"] not in before:
-					changes.append("new-required-request-parameter " + parameter["name"] + " " + path)
-
-	if not changes:
-		print("No changes")
-		return 0
-
-	for change in changes:
-		print("ERR " + change)
-	return 1
+	found = changes(base, current)
+	if command == "breaking":
+		found = [item for item in found if item["level"] == 3]
+	if output_format == "json":
+		return write(json.dumps(found))
+	if output_format == "html":
+		return write(page(command, found))
+	return write(markdown(command, found))
 
 
 if __name__ == "__main__":
