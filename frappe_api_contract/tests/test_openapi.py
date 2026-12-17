@@ -85,6 +85,24 @@ class StructureTest(unittest.TestCase):
 			"#/components/schemas/FrappeError",
 		)
 
+	def test_every_frappe_error_status_is_documented(self) -> None:
+		doc = document([endpoint(return_annotation=list[Item])])
+		responses = operation(doc)["responses"]
+
+		for status in ("400", "401", "403", "404", "409", "415", "417", "429", "500"):
+			with self.subTest(status=status):
+				self.assertIn(status, responses)
+				self.assertTrue(responses[status]["description"])
+				self.assertEqual(
+					responses[status]["content"]["application/json"]["schema"]["$ref"],
+					"#/components/schemas/FrappeError",
+				)
+		self.assertEqual(
+			sorted(responses),
+			["200", "400", "401", "403", "404", "409", "415", "417", "429", "500"],
+		)
+		validate_document(doc)
+
 	def test_operation_ids_are_unique_and_stable(self) -> None:
 		doc = document([endpoint(methods=("GET", "POST"))])
 		operations = doc["paths"][ENDPOINT_PATH]

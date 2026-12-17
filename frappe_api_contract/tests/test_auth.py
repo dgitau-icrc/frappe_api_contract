@@ -19,7 +19,9 @@ USER = "user@example.com"
 PASSWORD = "s3cret-password"
 SESSION = "abc123sessioncookie"
 CSRF = "csrf-token-value"
-TOKEN = "token abcdef123456:secret987654"
+TOKEN_KEY = "abcdef123456"
+TOKEN_SECRET = "secret987654"
+TOKEN = f"token {TOKEN_KEY}:{TOKEN_SECRET}"
 TARGET = Target(url="http://127.0.0.1:8010", site=SITE, port=8010, origin="discovered")
 
 
@@ -293,6 +295,35 @@ class PasswordTest(unittest.TestCase):
 
 		self.assertIn("Cannot verify the Frappe session", str(raised.exception))
 
+	def test_the_session_is_ended_when_verification_fails(self) -> None:
+		recorder, patcher = transport(login(), Response(500), Response(200))
+		self.addCleanup(patcher.stop)
+
+		with self.assertRaises(ContractError):
+			auth.authenticate(auth.PASSWORD, TARGET, username=USER, password=PASSWORD)
+
+		self.assertEqual(recorder.urls()[-1], "http://127.0.0.1:8010/api/method/logout")
+
+	def test_a_failed_cleanup_logout_keeps_the_original_error(self) -> None:
+		recorder, patcher = transport(login(), Response(500), Response(500))
+		self.addCleanup(patcher.stop)
+
+		with self.assertRaises(ContractError) as raised:
+			auth.authenticate(auth.PASSWORD, TARGET, username=USER, password=PASSWORD)
+
+		self.assertIn("Cannot verify the Frappe session", str(raised.exception))
+		self.assertEqual(recorder.urls()[-1], "http://127.0.0.1:8010/api/method/logout")
+
+	def test_the_session_is_ended_when_the_csrf_token_is_missing(self) -> None:
+		recorder, patcher = transport(login(), user(), Response(404), Response(404), Response(200))
+		self.addCleanup(patcher.stop)
+
+		with self.assertRaises(ContractError) as raised:
+			auth.authenticate(auth.PASSWORD, TARGET, username=USER, password=PASSWORD)
+
+		self.assertIn("no CSRF token", str(raised.exception))
+		self.assertEqual(recorder.urls()[-1], "http://127.0.0.1:8010/api/method/logout")
+
 	def test_the_csrf_token_falls_back_to_the_home_page(self) -> None:
 		context, recorder = self.password(login(), user(), Response(404), desk())
 
@@ -301,7 +332,7 @@ class PasswordTest(unittest.TestCase):
 
 	def test_a_session_without_a_csrf_token_is_reported(self) -> None:
 		with self.assertRaises(ContractError) as raised:
-			self.password(login(), user(), desk(token=""), desk(token=""))
+			self.password(login(), user(), desk(token=""), desk(token=""), Response(200))
 
 		self.assertIn("no CSRF token", str(raised.exception))
 		self.assertIn("--auth token", str(raised.exception))
@@ -386,6 +417,79 @@ class CredentialTest(unittest.TestCase):
 
 	def test_other_modes_need_no_credentials(self) -> None:
 		self.assertEqual(auth.resolve_credentials(auth.GUEST), auth.Credentials())
+
+
+class ModeTest(unittest.TestCase):
+	def test_no_credentials_select_guest(self) -> None:
+		self.assertEqual(auth.resolve_mode(None), auth.GUEST)
+
+	def test_a_username_and_password_select_password(self) -> None:
+		self.assertEqual(auth.resolve_mode(None, username=USER, password=PASSWORD), auth.PASSWORD)
+
+	def test_a_username_alone_still_selects_password(self) -> None:
+		self.assertEqual(auth.resolve_mode(None, username=USER), auth.PASSWORD)
+
+	def test_api_credentials_select_token(self) -> None:
+		self.assertEqual(auth.resolve_mode(None, api_key=TOKEN_KEY, api_secret=TOKEN_SECRET), auth.TOKEN)
+
+	def test_custom_headers_select_custom(self) -> None:
+		self.assertEqual(auth.resolve_mode(None, headers=("X-A: b",)), auth.CUSTOM)
+
+	def test_an_explicit_mode_is_kept(self) -> None:
+		self.assertEqual(auth.resolve_mode(auth.GUEST), auth.GUEST)
+		self.assertEqual(auth.resolve_mode(auth.PASSWORD, username=USER, password=PASSWORD), auth.PASSWORD)
+
+	def test_mixed_credentials_need_an_explicit_mode(self) -> None:
+		with self.assertRaises(ContractError) as raised:
+			auth.resolve_mode(None, username=USER, api_key=TOKEN_KEY)
+
+		message = str(raised.exception)
+		self.assertIn("more than one authentication mode", message)
+		self.assertIn("--auth", message)
+
+	def test_credentials_that_contradict_the_mode_are_rejected(self) -> None:
+		for mode, options, expected in (
+			(auth.GUEST, {"username": USER}, "instead of --auth guest"),
+			(auth.TOKEN, {"username": USER}, "need --auth password"),
+			(auth.PASSWORD, {"api_key": TOKEN_KEY}, "need --auth token"),
+			(auth.CUSTOM, {"username": USER}, "need --auth password"),
+		):
+			with self.subTest(mode=mode), self.assertRaises(ContractError) as raised:
+				auth.resolve_mode(mode, **options)
+
+			self.assertIn(expected, str(raised.exception))
+
+	def test_a_password_is_required_with_a_username(self) -> None:
+		with self.assertRaises(ContractError) as raised:
+			auth.validate(auth.PASSWORD, username=USER)
+
+		message = str(raised.exception)
+		self.assertIn("--password", message)
+		self.assertIn("FRAPPE_PASSWORD", message)
+
+	def test_a_username_is_required_with_a_password(self) -> None:
+		with self.assertRaises(ContractError) as raised:
+			auth.validate(auth.PASSWORD, password=PASSWORD)
+
+		self.assertIn("FRAPPE_USERNAME", str(raised.exception))
+
+	def test_an_api_secret_is_required_with_a_key(self) -> None:
+		with self.assertRaises(ContractError) as raised:
+			auth.validate(auth.TOKEN, api_key=TOKEN_KEY)
+
+		self.assertIn("FRAPPE_API_SECRET", str(raised.exception))
+
+	def test_an_api_key_is_required_with_a_secret(self) -> None:
+		with self.assertRaises(ContractError) as raised:
+			auth.validate(auth.TOKEN, api_secret=TOKEN_SECRET)
+
+		self.assertIn("FRAPPE_API_KEY", str(raised.exception))
+
+	def test_complete_credentials_pass_validation(self) -> None:
+		auth.validate(auth.PASSWORD, username=USER, password=PASSWORD)
+		auth.validate(auth.TOKEN, api_key=TOKEN_KEY, api_secret=TOKEN_SECRET)
+		auth.validate(auth.CUSTOM, headers=("X-A: b",))
+		auth.validate(auth.GUEST)
 
 
 if __name__ == "__main__":

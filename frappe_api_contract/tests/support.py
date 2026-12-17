@@ -296,17 +296,13 @@ def configured_headers(path):
 
 
 def parse(argv):
-	options = {"headers": [], "exclude_paths": [], "specification": None}
+	options = {"exclude_paths": [], "specification": None}
 	command = None
 	index = 0
 	while index < len(argv):
 		argument = argv[index]
 		if argument in VALUE_OPTIONS:
 			options[VALUE_OPTIONS[argument]] = argv[index + 1]
-			index += 2
-			continue
-		if argument in ("-H", "--header"):
-			options["headers"].append(argv[index + 1])
 			index += 2
 			continue
 		if argument in ("-E", "--exclude-path"):

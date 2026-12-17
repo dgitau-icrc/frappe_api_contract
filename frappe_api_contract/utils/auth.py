@@ -122,6 +122,76 @@ def authenticate(
 	raise ContractError(f"Unknown authentication mode: {mode}. Choose one of {', '.join(AUTH_MODES)}.")
 
 
+MODE_OPTIONS = {
+	PASSWORD: "--username/--password",
+	TOKEN: "--api-key/--api-secret",
+	CUSTOM: "--auth-header",
+}
+
+
+def resolve_mode(
+	mode: str | None,
+	*,
+	username: str | None = None,
+	password: str | None = None,
+	api_key: str | None = None,
+	api_secret: str | None = None,
+	headers: tuple[str, ...] = (),
+) -> str:
+	"""The mode to use: the explicit one, or the one the given credentials select.
+
+	Passing only credentials is the normal case — ``--username``/``--password`` select
+	password authentication, ``--api-key``/``--api-secret`` select token authentication and
+	``--auth-header`` selects custom. Mixing credentials from two modes without ``--auth`` is
+	rejected rather than guessed, and credentials that contradict an explicit mode are
+	rejected rather than silently ignored.
+	"""
+	implied = {
+		PASSWORD: bool(username or password),
+		TOKEN: bool(api_key or api_secret),
+		CUSTOM: bool(headers),
+	}
+	selected = [name for name, given in implied.items() if given]
+
+	if mode is None:
+		if len(selected) > 1:
+			raise ContractError(
+				"The credentials select more than one authentication mode "
+				f"({', '.join(selected)}); pass --auth explicitly."
+			)
+		return selected[0] if selected else GUEST
+
+	mismatched = [name for name in selected if name != mode]
+	if mismatched:
+		used = ", ".join(MODE_OPTIONS[name] for name in mismatched)
+		if mode == GUEST:
+			raise ContractError(
+				f"{used} select --auth {mismatched[0]}; pass --auth {mismatched[0]} "
+				"(or omit --auth) instead of --auth guest."
+			)
+		raise ContractError(f"{used} need --auth {mismatched[0]}, not --auth {mode}.")
+
+	return mode
+
+
+def validate(
+	mode: str,
+	*,
+	username: str | None = None,
+	password: str | None = None,
+	api_key: str | None = None,
+	api_secret: str | None = None,
+	headers: tuple[str, ...] = (),
+) -> None:
+	"""Check the credentials of the selected mode before any request is made."""
+	if mode == PASSWORD:
+		resolve_credentials(PASSWORD, username=username, password=password)
+	elif mode == TOKEN:
+		resolve_credentials(TOKEN, api_key=api_key, api_secret=api_secret)
+	elif mode == CUSTOM:
+		custom_headers(headers)
+
+
 def resolve_credentials(
 	mode: str,
 	*,
@@ -225,8 +295,14 @@ def password_context(target: Target, credentials: Credentials, console: Console 
 		)
 
 	headers = {**target.headers, COOKIE_HEADER: f"{SESSION_COOKIE}={session}"}
-	user = logged_user(target, headers)
-	headers[CSRF_HEADER] = csrf_token(target, headers)
+	try:
+		user = logged_user(target, headers)
+		csrf = csrf_token(target, headers)
+	except ContractError:
+		end_session(target, headers)
+		raise
+
+	headers[CSRF_HEADER] = csrf
 	_log(console, f"Frappe password authentication: logged in as {user}.")
 
 	return AuthContext(
@@ -236,6 +312,14 @@ def password_context(target: Target, credentials: Credentials, console: Console 
 		secrets=_secrets((credentials.password, session, headers[CSRF_HEADER])),
 		logout_request=LogoutRequest(url=target.url + LOGOUT_PATH, headers=dict(headers)),
 	)
+
+
+def end_session(target: Target, headers: dict[str, str]) -> None:
+	"""Best-effort logout of a session that could not be completed."""
+	try:
+		LogoutRequest(url=target.url + LOGOUT_PATH, headers=dict(headers)).send()
+	except ContractError:
+		pass
 
 
 def logged_user(target: Target, headers: dict[str, str]) -> str:

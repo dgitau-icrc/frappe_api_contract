@@ -206,10 +206,8 @@ Options and CI usage: [docs/commands.md](docs/commands.md#compare-api-contract),
 ## Runtime contract testing
 
 ```bash
-bench test-api-contract --app <app> --api-folder <folder> \
-  --url http://test.localhost:8000 \
-  --auth-header "Authorization: token $TOKEN" \
-  [--max-examples 10] [--workers 1] [--exclude-path /api/method/x] [--report-dir DIR]
+bench --site development.localhost test-api-contract --app <app> --api-folder <folder> \
+  [--auth guest|password|token|custom]
 ```
 
 It runs the contract against the **running site**: [Schemathesis](https://schemathesis.readthedocs.io/)
@@ -218,41 +216,82 @@ schema, so server errors, undocumented status codes, wrong content types and sch
 violations are caught. The specification is the one the app already generates, or the file
 `--spec-file` names — which is never regenerated.
 
+`--site` alone is enough: the command reads the bench, validates the site, finds the web port
+in the `Procfile` (`webserver_port` as the fallback, `8000` last), proves the port answers,
+and sends the requests to `http://127.0.0.1:<port>` with `X-Frappe-Site-Name`, so multi-site
+benches and names local DNS cannot resolve work. The production `nginx_port` is never used,
+and a site's public `host_name` is never the local target. `--url` overrides the discovery.
+
 ```text
-bench test-api-contract --app ucm --api-folder ucm/api --url http://test.localhost:8000
-bench test-api-contract --spec-file build/ucm-openapi.json --url http://test.localhost:8000
-bench test-api-contract --app ucm --api-folder ucm/api --url http://test.localhost:8000 --dry-run
+bench --site development.localhost test-api-contract --app ucm --api-folder ucm/api
+bench --site development.localhost test-api-contract --app ucm --api-folder ucm/api --auth password
+bench test-api-contract --spec-file build/ucm-openapi.json --url http://127.0.0.1:8000 --site development.localhost
 ```
 
-| Option           | Default      | Meaning                                                                              |
-| ---------------- | ------------ | ------------------------------------------------------------------------------------ |
-| `--app`          | —            | Application whose contract is tested. Required unless `--spec-file` is passed.       |
-| `--api-folder`   | —            | Test only this folder. Omit it for the whole application. Used with `--app`.         |
-| `--spec-file`    | —            | An existing OpenAPI JSON file, used as it is.                                        |
-| `--url`          | **required** | Target site. It replaces the `servers` of the specification; no target is assumed.    |
-| `--auth-header`  | —            | `Name: value`, sent with every request and redacted from logs and reports.           |
-| `--max-examples` | `10`         | Fuzzing examples per operation.                                                      |
-| `--workers`      | `1`          | Concurrent workers, 1 to 64.                                                         |
-| `--seed`         | —            | Seed for a reproducible run.                                                         |
-| `--exclude-path` | —            | Path to leave untested. Repeat for several.                                          |
-| `--report-dir`   | —            | Write `<run>.md` and `<run>.json` here. Nothing is saved otherwise.                   |
-| `--dry-run`      | off          | Validate the specification and the execution configuration; send no request.         |
-| `--schemathesis` | —            | Path to the executable; defaults to `$SCHEMATHESIS_BIN`, `PATH`, the bench, then `uvx`. |
+| Mode       | Credentials                                   | Sent                                              |
+| ---------- | --------------------------------------------- | ------------------------------------------------- |
+| `guest`    | — (default)                                   | no credentials and no login request               |
+| `password` | `FRAPPE_USERNAME`, `FRAPPE_PASSWORD`          | `sid` cookie and `X-Frappe-CSRF-Token`            |
+| `token`    | `FRAPPE_API_KEY`, `FRAPPE_API_SECRET`         | `Authorization: token <key>:<secret>`             |
+| `custom`   | `--auth-header "Name: value"` (repeatable)    | exactly those headers, `${ENV_VAR}` expanded      |
 
-**Safety.** Schemathesis generates requests that can create, modify and delete records. It is
-meant for a disposable test site, never production: `--url` has no default, the specification
-copy it receives names that URL as its only server, and `--exclude-path`, `--max-examples` and
-`--workers` bound the run. The authentication header is redacted from the output and the
-reports.
+| Option           | Default               | Meaning                                                                                 |
+| ---------------- | --------------------- | ---------------------------------------------------------------------------------------- |
+| `--site`         | —                     | Frappe site name; the bench, port and URL are discovered from it. Required with no `--url`. |
+| `--url`          | —                     | Explicit target; skips the port discovery. `--site` still routes the request.              |
+| `--auth`         | auto (`guest`)        | `guest`, `password`, `token` or `custom`. Omit it: the credentials select the mode.        |
+| `--username`     | `$FRAPPE_USERNAME`    | Password mode user.                                                                        |
+| `--password`     | `$FRAPPE_PASSWORD`    | Password mode password; prefer the variable.                                               |
+| `--api-key`      | `$FRAPPE_API_KEY`     | Token mode key.                                                                            |
+| `--api-secret`   | `$FRAPPE_API_SECRET`  | Token mode secret.                                                                         |
+| `--auth-header`  | —                     | Custom mode header; repeatable, `${ENV_VAR}` expanded.                                     |
+| `--app`          | —                     | Application whose contract is tested. Required unless `--spec-file` is passed.              |
+| `--api-folder`   | —                     | Test only this folder. Omit it for the whole application. Used with `--app`.                |
+| `--spec-file`    | —                     | An existing OpenAPI JSON file, used as it is.                                              |
+| `--max-examples` | `10`                  | Fuzzing examples per operation.                                                            |
+| `--workers`      | `1`                   | Concurrent workers, 1 to 64.                                                               |
+| `--seed`         | —                     | Seed for a reproducible run.                                                               |
+| `--exclude-path` | —                     | Path to leave untested. Repeat for several.                                                |
+| `--report-dir`   | —                     | Write `<run>.md` and `<run>.json` here. Nothing is saved otherwise.                         |
+| `--dry-run`      | off                   | Resolve the URL and validate the credentials; send no test request.                         |
+| `--schemathesis` | —                     | Executable path; defaults to `$SCHEMATHESIS_BIN`, `PATH`, the bench, then `uvx`.             |
+
+**Authentication.** Password mode performs the real Frappe exchange: `POST /api/method/login`,
+keep the `sid` cookie in memory, read the CSRF token the desk page publishes, verify with
+`/api/method/frappe.auth.get_logged_user`, and log out in a `finally` block — also when the run
+fails. A rejected login exits `2`, which is never confused with a contract violation.
+`--auth` may be omitted: `--username`/`--password` select password authentication,
+`--api-key`/`--api-secret` select token authentication and `--auth-header` selects custom;
+conflicting credentials, or half of a pair, are rejected before any request.
+
+**Frappe-aware tests.** The contract documents every status code Frappe answers with (`400`,
+`401`, `403`, `404`, `409`, `415`, `417`, `429`, `500`) with the shared `FrappeError` schema,
+and the generated `schemathesis.toml` accepts Frappe's validation answers (`417`, `404`, …)
+for a well-formed request. A `frappe.throw` or a missing document is therefore not reported as
+a contract violation; a `500` is — it means the method must validate its input. The
+"schema-violating request accepted" check is off by default, because Frappe coerces query
+values (`cint`, `sbool`); `--test-invalid-input` enables it for strictly validating endpoints.
+Details and the failure codes: [docs/runtime.md](docs/runtime.md#why-a-runtime-run-can-fail).
+
+**Safety.** Schemathesis generates requests that can create, modify and delete records, and
+password or token authentication exercises the permissions of that Frappe user. Use a
+disposable test site, never production: `--url` has no default, the specification copy names
+the target as its only server, and `--exclude-path`, `--max-examples` and `--workers` bound
+the run.
+
+**Security.** Credentials never appear in logs or reports, and never in the Schemathesis
+command line: headers travel through a temporary `schemathesis.toml` (`0600`, `${ENV}`
+placeholders resolved in the child's environment) that is deleted after the run.
 
 **Exit codes.** `0` when every enabled check passed, `1` for runtime contract violations, `2`
-for a configuration, dependency, specification or execution error. The comparison stays
-advisory; this command is the enforcement point for a running site.
+for a configuration, dependency, discovery, authentication or execution error. The comparison
+stays advisory; this command is the enforcement point for a running site.
 
-**Reports.** `--report-dir` writes a Markdown and a JSON report: target, application and API
-folder, specification, operations tested, passing and failing checks, contract violations,
-failed endpoints, duration, seed and reproduction information. `$GITHUB_STEP_SUMMARY` receives
-the Markdown report when it is set. Nothing is written otherwise.
+**Reports.** `--report-dir` writes a Markdown and a JSON report: target and site,
+authentication mode and user, application and API folder, operations tested, passing and
+failing checks, contract violations, failed endpoints, duration, seed and reproduction
+information. `$GITHUB_STEP_SUMMARY` receives the Markdown report when it is set. Nothing is
+written otherwise.
 
 `schemathesis` is not a dependency of the app and is never installed by bench; an existing
 installation or `uvx` is enough. Full guide: [docs/runtime.md](docs/runtime.md).
@@ -285,8 +324,10 @@ The suite is database-free. It covers discovery and both scopes, DocType control
 annotations and examples, OpenAPI structure and validation, TypeScript generation and
 validation, all three commands (including the frontend check in `compare`), check mode,
 `oasdiff` and its reports, Schemathesis detection, argument building, redaction, report
-rendering and exit codes — with the tool itself faked, so no site and no API request is
-needed — and the `/swagger` context.
+rendering and exit codes, bench/site/port discovery with its Procfile and configuration
+fallbacks, the four authentication modes and the Frappe session lifecycle (login, CSRF,
+verification and logout) — with the HTTP requests and the tool itself faked, so no site and
+no API request is needed — and the `/swagger` context.
 
 CI runs it twice: the full bench in `.github/workflows/ci.yml` (with a fixture contract
 through both commands) and the standalone suite in `.github/workflows/unit.yml`, beside a

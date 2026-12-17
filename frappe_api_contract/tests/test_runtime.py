@@ -267,8 +267,33 @@ class ArgumentsTest(unittest.TestCase):
 			{"SCHEMATHESIS_HEADER_0": f"token {SECRET}", "SCHEMATHESIS_HEADER_1": "dev.localhost"},
 		)
 
-	def test_no_configuration_is_written_without_headers(self) -> None:
-		self.assertEqual(schemathesis.write_config(self.root, {}), (None, {}))
+	def test_a_configuration_without_headers_is_still_written(self) -> None:
+		config, environment = schemathesis.write_config(self.root, {})
+
+		text = config.read_text(encoding="utf-8")
+		self.assertNotIn("[headers]", text)
+		self.assertEqual(environment, {})
+		self.assertIn("[checks.positive_data_acceptance]", text)
+
+	def test_the_configuration_carries_the_frappe_check_settings(self) -> None:
+		config, _ = schemathesis.write_config(self.root, {})
+
+		text = config.read_text(encoding="utf-8")
+		self.assertIn("[checks.positive_data_acceptance]", text)
+		self.assertIn("[checks.negative_data_rejection]", text)
+		self.assertIn('"417"', text)
+		self.assertIn('"404"', text)
+		self.assertIn('"5xx"', text)
+
+	def test_the_invalid_input_check_is_off_by_default(self) -> None:
+		config, _ = schemathesis.write_config(self.root, {})
+
+		self.assertIn("enabled = false", config.read_text(encoding="utf-8"))
+
+	def test_the_invalid_input_check_can_be_requested(self) -> None:
+		config, _ = schemathesis.write_config(self.root, {}, negative_checks=True)
+
+		self.assertIn("enabled = true", config.read_text(encoding="utf-8"))
 
 	def test_the_configuration_is_readable_by_its_owner_only(self) -> None:
 		config, _ = schemathesis.write_config(self.root, {"Authorization": f"token {SECRET}"})

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import tempfile
 import unittest
 from pathlib import Path
@@ -257,6 +258,13 @@ class UrlTest(unittest.TestCase):
 
 
 class CheckTest(BenchFixture):
+	def setUp(self) -> None:
+		super().setUp()
+		self.real_listening = site_url.listening
+		self._listening = mock.patch.object(site_url, "listening", return_value=True)
+		self.listening = self._listening.start()
+		self.addCleanup(self._listening.stop)
+
 	def target(self, origin: str = "discovered", site: str = SITE) -> site_url.Target:
 		return site_url.Target(
 			url="http://127.0.0.1:8010",
@@ -278,6 +286,43 @@ class CheckTest(BenchFixture):
 	def test_an_error_response_still_proves_the_server_runs(self) -> None:
 		with mock.patch.object(site_url.http, "request", return_value=Response(404)):
 			site_url.check(self.target())
+
+	def test_a_port_without_a_listener_is_reported_without_a_request(self) -> None:
+		self.listening.return_value = False
+
+		with (
+			mock.patch.object(site_url.http, "request") as request,
+			self.assertRaises(ContractError) as raised,
+		):
+			site_url.check(self.target())
+
+		message = str(raised.exception)
+		self.assertIn("nothing is listening on 127.0.0.1:8010", message)
+		self.assertIn("bench web server is not answering", message)
+		self.assertIn("bench start", message)
+		request.assert_not_called()
+
+	def test_an_explicit_url_is_not_socket_checked(self) -> None:
+		self.listening.return_value = False
+
+		with mock.patch.object(site_url.http, "request", return_value=Response(200)):
+			site_url.check(self.target(origin="explicit"))
+
+		self.listening.assert_not_called()
+
+	def test_a_listening_port_is_detected(self) -> None:
+		with socket.socket() as server:
+			server.bind(("127.0.0.1", 0))
+			server.listen(1)
+			port = server.getsockname()[1]
+
+			self.assertTrue(self.real_listening("127.0.0.1", port, timeout=1))
+
+	def test_a_closed_port_is_not_detected(self) -> None:
+		with mock.patch.object(
+			site_url.socket, "create_connection", side_effect=OSError("Connection refused")
+		):
+			self.assertFalse(self.real_listening("127.0.0.1", 8010, timeout=0.2))
 
 	def test_a_refused_connection_names_the_bench_and_the_port(self) -> None:
 		with (

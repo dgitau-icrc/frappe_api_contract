@@ -27,7 +27,7 @@ try:
 		test_api_contract,
 		write_reports,
 	)
-	from frappe_api_contract.utils import auth, runtime_reports, schemathesis
+	from frappe_api_contract.utils import auth, runtime_reports, schemathesis, site_url
 	from frappe_api_contract.utils.http import ConnectionFailure, Response
 except ImportError:  # pragma: no cover - click is a Frappe dependency
 	CliRunner = None
@@ -131,6 +131,7 @@ class RuntimeCommandTest(unittest.TestCase):
 			mock.patch("frappe.connect", return_value=None),
 			mock.patch("frappe.destroy", return_value=None),
 			mock.patch("frappe.utils.get_bench_path", return_value=str(self.bench)),
+			mock.patch.object(site_url, "listening", return_value=True),
 		]
 		for patch in patches:
 			patch.start()
@@ -261,6 +262,18 @@ class RuntimeCommandTest(unittest.TestCase):
 		self.assertIn("bench --site dev.localhost serve --port 8010", result.output)
 		self.assertIn("Nothing was sent to another port", result.output)
 		self.assertNotIn("Runtime contract test\n", result.output)
+
+	def test_a_port_that_is_not_listening_is_reported(self) -> None:
+		with (
+			mock.patch.object(site_url, "listening", return_value=False),
+			mock.patch.object(schemathesis, "run") as run,
+		):
+			result = self.generated()
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("nothing is listening on 127.0.0.1:8010", result.output)
+		self.assertIn("bench --site dev.localhost serve --port 8010", result.output)
+		run.assert_not_called()
 
 	def test_an_explicit_url_skips_the_discovery(self) -> None:
 		directory = self.root / "reports"
@@ -450,6 +463,13 @@ class RuntimeCommandTest(unittest.TestCase):
 		self.assertNotIn("first-value", result.output)
 		self.assertNotIn("second-value", result.output)
 
+	def test_auth_headers_select_custom_authentication(self) -> None:
+		result = self.generated(auth=None, auth_header=("X-First: first-value",))
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("Authentication: custom", result.output)
+		self.assertIn("Configured header: X-First: <redacted>", result.output)
+
 	def test_a_custom_header_without_its_variable_is_reported(self) -> None:
 		with mock.patch.dict(os.environ, {}, clear=True):
 			result = self.generated(auth="custom", auth_header=("Authorization: ${MISSING}",))
@@ -461,7 +481,67 @@ class RuntimeCommandTest(unittest.TestCase):
 		result = self.generated(auth="guest", auth_header=("X-First: value",))
 
 		self.assertEqual(result.exit_code, 2, result.output)
-		self.assertIn("--auth-header is only used with --auth custom", result.output)
+		self.assertIn("--auth-header select --auth custom", result.output)
+
+	def test_the_credentials_select_the_authentication_mode(self) -> None:
+		self.transport(login_response(), user_response(), desk_response())
+		arguments = self.password_arguments()
+		arguments["auth"] = None
+
+		result = self.invoke(**arguments)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn(f"Authentication: password as {USER}", result.output)
+
+	def test_a_username_without_a_password_is_rejected_before_any_request(self) -> None:
+		with mock.patch.object(site_url, "check") as check:
+			result = self.generated(username=USER)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("--password is required", result.output)
+		self.assertIn("FRAPPE_PASSWORD", result.output)
+		check.assert_not_called()
+
+	def test_a_password_without_a_username_is_rejected(self) -> None:
+		result = self.generated(password=PASSWORD)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("--username is required", result.output)
+		self.assertIn("FRAPPE_USERNAME", result.output)
+
+	def test_an_api_key_without_a_secret_is_rejected(self) -> None:
+		result = self.generated(api_key=TOKEN_KEY)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("--api-secret is required", result.output)
+		self.assertIn("FRAPPE_API_SECRET", result.output)
+
+	def test_conflicting_credentials_need_an_explicit_mode(self) -> None:
+		result = self.generated(username=USER, password=PASSWORD, api_key=TOKEN_KEY, api_secret=TOKEN_SECRET)
+
+		self.assertEqual(result.exit_code, 2, result.output)
+		self.assertIn("more than one authentication mode", result.output)
+		self.assertIn("--auth", result.output)
+
+	def test_credentials_that_contradict_the_mode_are_rejected(self) -> None:
+		for options, message in (
+			({"auth": "guest", "username": USER}, "instead of --auth guest"),
+			({"auth": "token", "username": USER}, "need --auth password"),
+			({"auth": "password", "api_key": TOKEN_KEY}, "need --auth token"),
+			({"auth": "custom", "username": USER, "auth_header": ("X-A: b",)}, "need --auth password"),
+		):
+			with self.subTest(options=options):
+				result = self.generated(**options, password=None)
+
+				self.assertEqual(result.exit_code, 2, result.output)
+				self.assertIn(message, result.output)
+
+	def test_api_credentials_select_token_authentication(self) -> None:
+		result = self.generated(api_key=TOKEN_KEY, api_secret=TOKEN_SECRET)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertIn("Authentication: token", result.output)
+		self.assertIn("Configured header: Authorization: <redacted>", result.output)
 
 	def test_the_session_and_the_token_stay_out_of_the_process_arguments(self) -> None:
 		self.transport(login_response(), user_response(), desk_response(), Response(200))
@@ -618,6 +698,21 @@ class RuntimeCommandTest(unittest.TestCase):
 
 		self.assertEqual(result.exit_code, 2, result.output)
 		self.assertIn("Cannot write the runtime contract report", result.output)
+
+	def test_the_invalid_input_check_is_configured_from_the_flag(self) -> None:
+		original = schemathesis.write_config
+		captured: list[dict] = []
+
+		def recording(*arguments, **keywords):
+			captured.append(keywords)
+			return original(*arguments, **keywords)
+
+		with mock.patch.object(schemathesis, "write_config", side_effect=recording):
+			self.assertEqual(self.generated().exit_code, 0)
+			self.assertEqual(self.generated(test_invalid_input=True).exit_code, 0)
+
+		self.assertEqual(captured[0], {"negative_checks": False})
+		self.assertEqual(captured[1], {"negative_checks": True})
 
 	def test_a_dry_run_still_validates_the_specification(self) -> None:
 		path = self.package.root / "broken.json"

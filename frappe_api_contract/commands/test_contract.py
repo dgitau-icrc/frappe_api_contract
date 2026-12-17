@@ -49,10 +49,10 @@ SPEC_FILENAME = "openapi.json"
 	"--auth",
 	"auth_mode",
 	type=click.Choice(authentication.AUTH_MODES),
-	default=authentication.DEFAULT_AUTH_MODE,
-	show_default=True,
+	default=None,
 	help="guest (no credentials), password (a Frappe session), token (API key and secret) "
-	"or custom (the --auth-header values).",
+	"or custom (the --auth-header values). When omitted, the credentials select the mode: "
+	"--username/--password password, --api-key/--api-secret token, --auth-header custom.",
 )
 @click.option("--username", help="Password mode user. Defaults to $FRAPPE_USERNAME.")
 @click.option(
@@ -113,6 +113,13 @@ SPEC_FILENAME = "openapi.json"
 	help="Write <run>.md and <run>.json into this folder. Nothing is saved when it is omitted.",
 )
 @click.option(
+	"--test-invalid-input",
+	is_flag=True,
+	help="Also require schema-invalid requests to be rejected. Off by default: Frappe hands "
+	"query and form values to the method as strings and its handlers coerce them (cint, "
+	"sbool), so a typed parameter legitimately accepts `keep_order=0.5`.",
+)
+@click.option(
 	"--dry-run",
 	is_flag=True,
 	help="Resolve the target, validate the credentials and print the run without sending any test request.",
@@ -143,6 +150,7 @@ def test_api_contract(
 	seed: int | None = None,
 	exclude_paths: tuple[str, ...] = (),
 	report_dir: str | None = None,
+	test_invalid_input: bool = False,
 	dry_run: bool = False,
 	schemathesis_binary: str | None = None,
 	verbose: bool = False,
@@ -166,8 +174,6 @@ def test_api_contract(
 		raise click.UsageError("--api-folder is only used with --app: --spec-file is not regenerated.")
 	if not spec_file and not app:
 		raise click.UsageError("Nothing to test. Pass --spec-file <path> or --app <app>.")
-	if auth_headers and auth_mode != authentication.CUSTOM:
-		raise click.UsageError(f"--auth-header is only used with --auth custom, not with --auth {auth_mode}.")
 	if max_examples < 1:
 		raise click.UsageError("--max-examples must be at least 1.")
 	if not 1 <= workers <= MAX_WORKERS:
@@ -194,6 +200,23 @@ def test_api_contract(
 	try:
 		if context.sites:
 			connect_site(console)
+
+		auth_mode = authentication.resolve_mode(
+			auth_mode,
+			username=username,
+			password=password,
+			api_key=api_key,
+			api_secret=api_secret,
+			headers=auth_headers,
+		)
+		authentication.validate(
+			auth_mode,
+			username=username,
+			password=password,
+			api_key=api_key,
+			api_secret=api_secret,
+			headers=auth_headers,
+		)
 		if password and auth_mode == authentication.PASSWORD:
 			console.warn(
 				"--password is visible in the process list and the shell history; "
@@ -225,7 +248,9 @@ def test_api_contract(
 			executable = schemathesis.verify(schemathesis_binary)
 			schemathesis.announce(executable, console)
 			config_file, environment = schemathesis.write_config(
-				Path(directory), {**target.headers, **auth_context.headers}
+				Path(directory),
+				{**target.headers, **auth_context.headers},
+				negative_checks=test_invalid_input,
 			)
 			arguments = schemathesis.test_arguments(
 				executable,
@@ -482,7 +507,9 @@ def run_tests(
 def version(document: dict, fallback: str = "") -> str:
 	"""The version Schemathesis reports, else the one its executable announced."""
 	value = str(document.get("schemathesis_version") or "").strip()
-	return f"schemathesis {value}" if value else (fallback or "unknown version")
+	if value:
+		return value if value.lower().startswith("schemathesis") else f"schemathesis {value}"
+	return fallback or "unknown version"
 
 
 def machine_report(path: Path, console: Console) -> dict:

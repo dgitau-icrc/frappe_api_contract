@@ -40,6 +40,21 @@ ERROR_SCHEMA: dict = {
 	},
 }
 
+# The status codes Frappe itself answers for a whitelisted call, from frappe.exceptions.
+# Documenting them keeps a runtime contract test from reporting Frappe's own error envelope,
+# a validation failure (417) or a missing document (404) as an undocumented status.
+FRAPPE_ERROR_RESPONSES: dict[str, str] = {
+	"400": "The request is invalid: a CSRF token is missing, or a parameter cannot be parsed.",
+	"401": "Not authenticated: the session or the API key is missing or has expired.",
+	"403": "Not permitted, or the session has expired.",
+	"404": "The requested document, page or DocType does not exist.",
+	"409": "A document with the same name already exists.",
+	"415": "Unsupported media type for the request body.",
+	"417": "Validation failed: `frappe.throw` answers 417 with the user-facing message.",
+	"429": "The request was rate limited.",
+	"500": "Unhandled exception inside the whitelisted method.",
+}
+
 
 @dataclass(frozen=True)
 class ModuleDocument:
@@ -388,14 +403,18 @@ def _controller_responses(error_ref: dict) -> dict:
 				}
 			},
 		},
-		"403": {
-			"description": "Not permitted, the session has expired, or the method is not whitelisted.",
+		**_error_responses(error_ref),
+	}
+
+
+def _error_responses(error_ref: dict) -> dict:
+	"""The error envelope of every status code Frappe itself answers with."""
+	return {
+		status: {
+			"description": description,
 			"content": {"application/json": {"schema": error_ref}},
-		},
-		"500": {
-			"description": "Unhandled exception inside the whitelisted method.",
-			"content": {"application/json": {"schema": error_ref}},
-		},
+		}
+		for status, description in FRAPPE_ERROR_RESPONSES.items()
 	}
 
 
@@ -435,12 +454,5 @@ def _responses(endpoint: ApiEndpoint, builder: SchemaBuilder, error_ref: dict) -
 
 	return {
 		"200": success,
-		"403": {
-			"description": "Not permitted, or the session has expired.",
-			"content": {"application/json": {"schema": error_ref}},
-		},
-		"500": {
-			"description": "Unhandled exception inside the whitelisted method.",
-			"content": {"application/json": {"schema": error_ref}},
-		},
+		**_error_responses(error_ref),
 	}

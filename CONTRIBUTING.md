@@ -24,8 +24,8 @@ installed on a site for the commands; only the `/swagger` page needs it.
 bench --site dev.localhost generate-api-contract \
   --app <app> --api-folder <package>/api --frontend-folder <frontend>
 ./scripts/compare-api-contract.sh --app <app> --api-folder <package>/api --report
-bench test-api-contract --app <app> --api-folder <package>/api \
-  --url http://dev.localhost:8000 --dry-run
+bench --site dev.localhost test-api-contract \
+  --app <app> --api-folder <package>/api --dry-run
 ```
 
 `compare-api-contract` generates the contract from the code at `--revision` (the branch the
@@ -111,9 +111,11 @@ for JavaScript. Fix issues in your change; do not edit the configuration to sile
   under `api-contract/reports`; decide whether it belongs in the commit.
 - Keep the OpenAPI output deterministic: no timestamps, absolute paths or runtime ids.
 - Run the runtime tests against a disposable site before changing the generator:
-  `bench test-api-contract --app <app> --api-folder <package>/api --url http://dev.localhost:8000 --dry-run`
-  shows the scope and the command without sending a request. Schemathesis is never installed
-  by bench: use an existing installation or `uvx`.
+  `bench --site dev.localhost test-api-contract --app <app> --api-folder <package>/api --dry-run`
+  resolves the bench and port, validates the credentials and prints the command without
+  sending a test request. Keep credentials in `FRAPPE_USERNAME`/`FRAPPE_PASSWORD` or
+  `FRAPPE_API_KEY`/`FRAPPE_API_SECRET`, never on the command line. Schemathesis is never
+  installed by bench: use an existing installation or `uvx`.
 - Update the docs when a command, option, output or page behaviour changes.
 - Do not introduce Python dependencies; the app uses the framework and the standard library.
 

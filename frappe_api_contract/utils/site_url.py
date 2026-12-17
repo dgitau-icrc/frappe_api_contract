@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -197,12 +198,33 @@ def validate_url(value: str) -> str:
 
 
 def check(target: Target, timeout: float = CONNECT_TIMEOUT) -> None:
-	"""Prove the web server answers, without scanning for another port."""
+	"""Prove the web server answers, without scanning for another port.
+
+	A discovered target is checked at the socket first: an HTTP response from a proxy cannot
+	stand in for a bench whose web process is down.
+	"""
+	if target.origin == "discovered":
+		address = urlparse(target.url)
+		host = address.hostname or "127.0.0.1"
+		port = address.port or DEFAULT_WEB_PORT
+		if not listening(host, port, timeout):
+			failure = http.ConnectionFailure(f"nothing is listening on {host}:{port}")
+			raise ContractError(_not_running(target, failure, timeout))
+
 	url = f"{target.url}{CONNECT_PATH}"
 	try:
 		http.request("GET", url, headers=target.headers, timeout=timeout)
 	except http.ConnectionFailure as exc:
 		raise ContractError(_not_running(target, exc, timeout)) from exc
+
+
+def listening(host: str, port: int, timeout: float = CONNECT_TIMEOUT) -> bool:
+	"""Whether a TCP listener accepts connections on this address."""
+	try:
+		with socket.create_connection((host, port), timeout=timeout):
+			return True
+	except OSError:
+		return False
 
 
 def _not_running(target: Target, failure: Exception, timeout: float) -> str:

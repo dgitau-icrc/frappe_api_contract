@@ -68,8 +68,13 @@ without inventing a URL that does not exist.
 - GET/HEAD/DELETE/OPTIONS document the parameters as query parameters; POST/PUT/PATCH
   document them as a JSON request body. Both follow `frappe.form_dict`.
 - Every response wraps the return value in Frappe's envelope: `{"message": <return type>}`.
-  `403` and `500` reference the shared `FrappeError` schema (Frappe answers failures with
-  `exc_type`, `exception`, `_server_messages`).
+- Every operation documents the status codes Frappe itself answers with, all of them with the
+  shared `FrappeError` schema (`exc_type`, `exception`, `_server_messages`): `400` (missing
+  CSRF token or an unparseable parameter), `401` (not authenticated), `403` (not permitted),
+  `404` (`DoesNotExistError`, or a page or DocType that does not exist), `409` (duplicate
+  name), `415` (unsupported media type), `417` (`frappe.throw`, the normal validation
+  failure), `429` (rate limited) and `500` (unhandled exception). Documenting them keeps a
+  runtime contract test from reporting Frappe's own error envelope as an undocumented status.
 - Request bodies and successful responses carry an `example`: request values come from the
   declared defaults and the parameter annotations, the response is `{"message": <example>}`
   built from the return annotation (`list[Item]` becomes `[{"name": "string"}]`, a
