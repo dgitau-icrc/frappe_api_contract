@@ -22,6 +22,10 @@ REPRODUCTION_NOTICE = (
 	"The authentication header is intentionally not shown. Pass it again with --auth-header "
 	"when reproducing the run."
 )
+GENERATED_SPEC_NOTICE = (
+	"The generated specification is a temporary copy: write it once with "
+	"`bench generate-api-contract --app <app> --spec-file openapi.json` to replay the command as printed."
+)
 
 
 @dataclass(frozen=True)
@@ -99,7 +103,7 @@ class RuntimeResult:
 				replace(
 					violation,
 					title=clean(violation.title),
-					operations=tuple(map(clean, violation.operations)),
+					operations=tuple(clean(operation) for operation in violation.operations),
 				)
 				for violation in self.violations
 			),
@@ -265,12 +269,7 @@ def _reproduction_section(result: RuntimeResult) -> list[str]:
 	if result.command:
 		lines += ["```bash", result.command, "```", ""]
 	if result.spec_origin == "generated":
-		lines += [
-			"> The generated specification is a temporary copy: write it once with "
-			"`bench generate-api-contract --app <app> --spec-file openapi.json` to replay the "
-			"command as printed.",
-			"",
-		]
+		lines += [f"> {GENERATED_SPEC_NOTICE}", ""]
 	lines += [f"> {REPRODUCTION_NOTICE}", ""]
 	return lines
 

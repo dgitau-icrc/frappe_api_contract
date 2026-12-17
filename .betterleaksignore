@@ -1,2 +1,20 @@
 # Findings accepted after review, as betterleaks fingerprints (commit:path:rule:line).
-# None yet: add a fingerprint only with the review that accepted it.
+# A fingerprint accepts one finding in one commit: add it only with the review that accepted it.
+#
+# Every fingerprint below is a name or a placeholder in the runtime contract tests, not a secret:
+#
+# The password auth mode's name, beside GUEST, TOKEN and CUSTOM.
+8df0374b472bac2b12c34eb97674c46cd280dd8d:frappe_api_contract/utils/auth.py:generic-password:30
+#
+# The mode's entry in MODE_OPTIONS: the CLI option that takes the credentials, not a credential.
+8f6df26967e3c6f69d8187d12aab5f9082e40d43:frappe_api_contract/utils/auth.py:generic-password:126
+#
+# The made-up password the mocked login answers to.
+8df0374b472bac2b12c34eb97674c46cd280dd8d:frappe_api_contract/tests/test_auth.py:generic-password:19
+8df0374b472bac2b12c34eb97674c46cd280dd8d:frappe_api_contract/tests/test_runtime_command.py:generic-password:47
+#
+# The --password option that must win over FRAPPE_PASSWORD: another made-up value.
+8df0374b472bac2b12c34eb97674c46cd280dd8d:frappe_api_contract/tests/test_auth.py:generic-password:382
+#
+# A URL carrying a user and a password: the case --url must refuse.
+8df0374b472bac2b12c34eb97674c46cd280dd8d:frappe_api_contract/tests/test_site_url.py:generic-credential-uri:247
