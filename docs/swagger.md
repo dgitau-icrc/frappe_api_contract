@@ -11,6 +11,16 @@ It serves `sites/<site>/openapi/<app>.json`, written by `bench --site … genera
 Only logged-in users see it; it is never cached and not in the sitemap. A page without a
 published contract shows the command to run.
 
+The page is a website route of this app, so it exists only on the sites where the app is
+installed:
+
+```bash
+bench --site dev.localhost install-app frappe_api_contract
+```
+
+The commands themselves run against any site of the bench, and without a site; installing the
+app is needed for this page alone.
+
 ## Layout
 
 **Top bar**
@@ -78,6 +88,7 @@ When it or the `/assets/frappe_api_contract` symlink is missing, the page uses t
 
 | Symptom | Cause |
 | ------- | ----- |
+| `/swagger` returns 404 | The app is not installed on this site: `bench --site <site> install-app frappe_api_contract`. |
 | "No API contract has been published yet" | Nothing published for this site; `--check` never publishes. |
 | Stale contract | `/swagger` serves the last generated copy; run the command again. |
 | An app is missing from the selector | Only installed apps with `openapi/<app>.json` are listed. |
