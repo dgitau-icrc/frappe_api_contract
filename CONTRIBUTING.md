@@ -2,7 +2,7 @@
 
 # Contributing
 
-Thanks for helping. This app is a developer tool: two bench commands and a read-only
+Thanks for helping. This app is a developer tool: three bench commands and a read-only
 `/swagger` page. Changes must keep it dependency-free on the Python side and must never write
 into an application repository unless the user asked for it.
 
@@ -24,6 +24,8 @@ installed on a site for the commands; only the `/swagger` page needs it.
 bench --site dev.localhost generate-api-contract \
   --app <app> --api-folder <package>/api --frontend-folder <frontend>
 ./scripts/compare-api-contract.sh --app <app> --api-folder <package>/api --report
+bench --site dev.localhost test-api-contract \
+  --app <app> --api-folder <package>/api --dry-run
 ```
 
 `compare-api-contract` generates the contract from the code at `--revision` (the branch the
@@ -108,6 +110,12 @@ for JavaScript. Fix issues in your change; do not edit the configuration to sile
   not enforced: accept them deliberately, or fix them. Each run writes its own `<run>.md`
   under `api-contract/reports`; decide whether it belongs in the commit.
 - Keep the OpenAPI output deterministic: no timestamps, absolute paths or runtime ids.
+- Run the runtime tests against a disposable site before changing the generator:
+  `bench --site dev.localhost test-api-contract --app <app> --api-folder <package>/api --dry-run`
+  resolves the bench and port, validates the credentials and prints the command without
+  sending a test request. Keep credentials in `FRAPPE_USERNAME`/`FRAPPE_PASSWORD` or
+  `FRAPPE_API_KEY`/`FRAPPE_API_SECRET`, never on the command line. Schemathesis is never
+  installed by bench: use an existing installation or `uvx`.
 - Update the docs when a command, option, output or page behaviour changes.
 - Do not introduce Python dependencies; the app uses the framework and the standard library.
 
@@ -129,11 +137,12 @@ output (`public/dist`).
 
 | Document                                 | Purpose                                                |
 | ---------------------------------------- | ------------------------------------------------------ |
-| [README.md](README.md)                   | Overview, installation, generation, comparison, tests. |
-| [docs/commands.md](docs/commands.md)     | Command reference and exit codes.                      |
-| [docs/generation.md](docs/generation.md) | Discovery, OpenAPI shape, annotations, TypeScript.     |
-| [docs/swagger.md](docs/swagger.md)       | The `/swagger` page.                                   |
-| [docs/ci.md](docs/ci.md)                 | Validation workflows.                                  |
+| [README.md](README.md)                   | Overview, installation, generation, comparison, tests.  |
+| [docs/commands.md](docs/commands.md)     | Command reference and exit codes.                       |
+| [docs/generation.md](docs/generation.md) | Discovery, OpenAPI shape, annotations, TypeScript.      |
+| [docs/runtime.md](docs/runtime.md)       | Runtime contract testing with Schemathesis.             |
+| [docs/swagger.md](docs/swagger.md)       | The `/swagger` page.                                    |
+| [docs/ci.md](docs/ci.md)                 | Validation workflows.                                   |
 
 ## Reporting
 

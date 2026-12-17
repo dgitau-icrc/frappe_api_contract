@@ -14,7 +14,7 @@
   at least one is required when generating, and `--check` writes nothing.
 - **Examples included.** Request bodies and responses carry example JSON derived from
   defaults and annotations, so Swagger UI is usable without writing examples by hand.
-- **A tool, not an app.** Two bench commands, no DocTypes, no tables, no hooks, no scheduled
+- **A tool, not an app.** Three bench commands, no DocTypes, no tables, no hooks, no scheduled
   jobs. Nothing runs on install, migrate or request.
 
 What is documented:
@@ -35,9 +35,9 @@ bench get-app https://github.com/icrc/frappe_api_contract --branch develop
 cd apps/frappe_api_contract && yarn install   # openapi-typescript and Swagger UI
 ```
 
-The two commands work on any site of the bench, and without a site at all: the app does not
-have to be installed on a site to generate or compare contracts. Install it only to serve the
-`/swagger` page, which is a website route of the app:
+The three commands work on any site of the bench, and without a site at all: the app does not
+have to be installed on a site to generate, compare or test contracts. Install it only to
+serve the `/swagger` page, which is a website route of the app:
 
 ```bash
 bench --site dev.localhost install-app frappe_api_contract
@@ -59,13 +59,14 @@ Alternatively unpack a release from
 [oasdiff releases](https://github.com/oasdiff/oasdiff/releases) onto `PATH` or into
 `<bench>/.tools`, which both the host and the containers see.
 
-| Tool                 | Used for                    | Comes from                                                                                        |
-| -------------------- | --------------------------- | ------------------------------------------------------------------------------------------------- |
-| Frappe framework     | everything                  | the bench                                                                                         |
-| `openapi-typescript` | TypeScript declarations     | this app (`yarn install`)                                                                         |
-| `prettier`           | formatting the declarations | the frontend folder's own install                                                                 |
-| `oasdiff`            | breaking-change detection   | automatic into `<bench>/.tools`, pinned in `pyproject.toml`; or `--oasdiff PATH` / `$OASDIFF_BIN` |
-| Swagger UI assets    | the `/swagger` page         | `yarn build:swagger` (falls back to the pinned CDN)                                               |
+| Tool                 | Used for                     | Comes from                                                                                        |
+| -------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------- |
+| Frappe framework     | everything                   | the bench                                                                                         |
+| `openapi-typescript` | TypeScript declarations      | this app (`yarn install`)                                                                         |
+| `prettier`           | formatting the declarations  | the frontend folder's own install                                                                 |
+| `oasdiff`            | breaking-change detection    | automatic into `<bench>/.tools`, pinned in `pyproject.toml`; or `--oasdiff PATH` / `$OASDIFF_BIN` |
+| `schemathesis`       | runtime contract testing     | an existing installation, `$SCHEMATHESIS_BIN`, `PATH`, the bench, or `uvx` — never installed     |
+| Swagger UI assets    | the `/swagger` page          | `yarn build:swagger` (falls back to the pinned CDN)                                               |
 
 ## Contract generation
 
@@ -202,6 +203,99 @@ with `--oasdiff PATH` or `$OASDIFF_BIN`; otherwise it is looked up on `PATH`, th
 Options and CI usage: [docs/commands.md](docs/commands.md#compare-api-contract),
 [docs/ci.md](docs/ci.md).
 
+## Runtime contract testing
+
+```bash
+bench --site development.localhost test-api-contract --app <app> --api-folder <folder> \
+  [--auth guest|password|token|custom]
+```
+
+It runs the contract against the **running site**: [Schemathesis](https://schemathesis.readthedocs.io/)
+generates requests for every documented operation and verifies the responses against the
+schema, so server errors, undocumented status codes, wrong content types and schema
+violations are caught. The specification is the one the app already generates, or the file
+`--spec-file` names — which is never regenerated.
+
+`--site` alone is enough: the command reads the bench, validates the site, finds the web port
+in the `Procfile` (`webserver_port` as the fallback, `8000` last), proves the port answers,
+and sends the requests to `http://127.0.0.1:<port>` with `X-Frappe-Site-Name`, so multi-site
+benches and names local DNS cannot resolve work. The production `nginx_port` is never used,
+and a site's public `host_name` is never the local target. `--url` overrides the discovery.
+
+```text
+bench --site development.localhost test-api-contract --app ucm --api-folder ucm/api
+bench --site development.localhost test-api-contract --app ucm --api-folder ucm/api --auth password
+bench test-api-contract --spec-file build/ucm-openapi.json --url http://127.0.0.1:8000 --site development.localhost
+```
+
+| Mode       | Credentials                                   | Sent                                              |
+| ---------- | --------------------------------------------- | ------------------------------------------------- |
+| `guest`    | — (default)                                   | no credentials and no login request               |
+| `password` | `FRAPPE_USERNAME`, `FRAPPE_PASSWORD`          | `sid` cookie and `X-Frappe-CSRF-Token`            |
+| `token`    | `FRAPPE_API_KEY`, `FRAPPE_API_SECRET`         | `Authorization: token <key>:<secret>`             |
+| `custom`   | `--auth-header "Name: value"` (repeatable)    | exactly those headers, `${ENV_VAR}` expanded      |
+
+| Option           | Default               | Meaning                                                                                 |
+| ---------------- | --------------------- | ---------------------------------------------------------------------------------------- |
+| `--site`         | —                     | Frappe site name; the bench, port and URL are discovered from it. Required with no `--url`. |
+| `--url`          | —                     | Explicit target; skips the port discovery. `--site` still routes the request.              |
+| `--auth`         | auto (`guest`)        | `guest`, `password`, `token` or `custom`. Omit it: the credentials select the mode.        |
+| `--username`     | `$FRAPPE_USERNAME`    | Password mode user.                                                                        |
+| `--password`     | `$FRAPPE_PASSWORD`    | Password mode password; prefer the variable.                                               |
+| `--api-key`      | `$FRAPPE_API_KEY`     | Token mode key.                                                                            |
+| `--api-secret`   | `$FRAPPE_API_SECRET`  | Token mode secret.                                                                         |
+| `--auth-header`  | —                     | Custom mode header; repeatable, `${ENV_VAR}` expanded.                                     |
+| `--app`          | —                     | Application whose contract is tested. Required unless `--spec-file` is passed.              |
+| `--api-folder`   | —                     | Test only this folder. Omit it for the whole application. Used with `--app`.                |
+| `--spec-file`    | —                     | An existing OpenAPI JSON file, used as it is.                                              |
+| `--max-examples` | `10`                  | Fuzzing examples per operation.                                                            |
+| `--workers`      | `1`                   | Concurrent workers, 1 to 64.                                                               |
+| `--seed`         | —                     | Seed for a reproducible run.                                                               |
+| `--exclude-path` | —                     | Path to leave untested. Repeat for several.                                                |
+| `--report-dir`   | —                     | Write `<run>.md` and `<run>.json` here. Nothing is saved otherwise.                         |
+| `--dry-run`      | off                   | Resolve the URL and validate the credentials; send no test request.                         |
+| `--schemathesis` | —                     | Executable path; defaults to `$SCHEMATHESIS_BIN`, `PATH`, the bench, then `uvx`.             |
+
+**Authentication.** Password mode performs the real Frappe exchange: `POST /api/method/login`,
+keep the `sid` cookie in memory, read the CSRF token the desk page publishes, verify with
+`/api/method/frappe.auth.get_logged_user`, and log out in a `finally` block — also when the run
+fails. A rejected login exits `2`, which is never confused with a contract violation.
+`--auth` may be omitted: `--username`/`--password` select password authentication,
+`--api-key`/`--api-secret` select token authentication and `--auth-header` selects custom;
+conflicting credentials, or half of a pair, are rejected before any request.
+
+**Frappe-aware tests.** The contract documents every status code Frappe answers with (`400`,
+`401`, `403`, `404`, `409`, `415`, `417`, `429`, `500`) with the shared `FrappeError` schema,
+and the generated `schemathesis.toml` accepts Frappe's validation answers (`417`, `404`, …)
+for a well-formed request. A `frappe.throw` or a missing document is therefore not reported as
+a contract violation; a `500` is — it means the method must validate its input. The
+"schema-violating request accepted" check is off by default, because Frappe coerces query
+values (`cint`, `sbool`); `--test-invalid-input` enables it for strictly validating endpoints.
+Details and the failure codes: [docs/runtime.md](docs/runtime.md#why-a-runtime-run-can-fail).
+
+**Safety.** Schemathesis generates requests that can create, modify and delete records, and
+password or token authentication exercises the permissions of that Frappe user. Use a
+disposable test site, never production: `--url` has no default, the specification copy names
+the target as its only server, and `--exclude-path`, `--max-examples` and `--workers` bound
+the run.
+
+**Security.** Credentials never appear in logs or reports, and never in the Schemathesis
+command line: headers travel through a temporary `schemathesis.toml` (`0600`, `${ENV}`
+placeholders resolved in the child's environment) that is deleted after the run.
+
+**Exit codes.** `0` when every enabled check passed, `1` for runtime contract violations, `2`
+for a configuration, dependency, discovery, authentication or execution error. The comparison
+stays advisory; this command is the enforcement point for a running site.
+
+**Reports.** `--report-dir` writes a Markdown and a JSON report: target and site,
+authentication mode and user, application and API folder, operations tested, passing and
+failing checks, contract violations, failed endpoints, duration, seed and reproduction
+information. `$GITHUB_STEP_SUMMARY` receives the Markdown report when it is set. Nothing is
+written otherwise.
+
+`schemathesis` is not a dependency of the app and is never installed by bench; an existing
+installation or `uvx` is enough. Full guide: [docs/runtime.md](docs/runtime.md).
+
 ## Swagger UI
 
 ```text
@@ -228,8 +322,12 @@ coverage report                                                       # fails be
 
 The suite is database-free. It covers discovery and both scopes, DocType controller methods,
 annotations and examples, OpenAPI structure and validation, TypeScript generation and
-validation, both commands (including the frontend check in `compare`), check mode, `oasdiff`
-and its reports, and the `/swagger` context.
+validation, all three commands (including the frontend check in `compare`), check mode,
+`oasdiff` and its reports, Schemathesis detection, argument building, redaction, report
+rendering and exit codes, bench/site/port discovery with its Procfile and configuration
+fallbacks, the four authentication modes and the Frappe session lifecycle (login, CSRF,
+verification and logout) — with the HTTP requests and the tool itself faked, so no site and
+no API request is needed — and the `/swagger` context.
 
 CI runs it twice: the full bench in `.github/workflows/ci.yml` (with a fixture contract
 through both commands) and the standalone suite in `.github/workflows/unit.yml`, beside a
@@ -240,8 +338,9 @@ lists every workflow.
 
 | Document                                 | Contents                                                                                     |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------- |
-| [docs/commands.md](docs/commands.md)     | Every option, output rule, paths, examples, exit codes, both commands.                       |
+| [docs/commands.md](docs/commands.md)     | Every option, output rule, paths, examples, exit codes, all three commands.                  |
 | [docs/generation.md](docs/generation.md) | Discovery rules, DocType methods, OpenAPI shape, annotations, TypeScript layout, check mode. |
+| [docs/runtime.md](docs/runtime.md)       | Runtime contract testing: Schemathesis, installation, authentication, safety, reports, CI.   |
 | [docs/swagger.md](docs/swagger.md)       | The `/swagger` page: navigation, filters, Try it out, troubleshooting.                       |
 | [docs/ci.md](docs/ci.md)                 | The `--check` gate, the advisory API change report, the summary and the artifact.            |
 | [CONTRIBUTING.md](CONTRIBUTING.md)       | Local setup, tests, linting, how to propose a change.                                        |
